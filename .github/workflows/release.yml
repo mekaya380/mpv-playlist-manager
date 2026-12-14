@@ -48,11 +48,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-linux-x86_64"
-          mkdir -p "release-assets/${PKG_NAME}"
+          mkdir -p "release-assets/${PKG_NAME}/ui"
           cp target/release/mpv-playlist-manager "release-assets/${PKG_NAME}/mpv-playlist-manager"
           strip "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          cp -r mpv README.md "release-assets/${PKG_NAME}/"
+          cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
+          cp -r mpv README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
           cd release-assets
           sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
