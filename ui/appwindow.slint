@@ -1,0 +1,2224 @@
+import {
+    Button,
+    HorizontalBox,
+    LineEdit,
+    ListView,
+    Palette,
+    VerticalBox,
+} from "std-widgets.slint";
+import "./modernz-icons.ttf";
+
+// Global UI preferences accessible from any component without passing properties down.
+// `tooltips-toggled` notifies Rust (`src/main.rs`) to persist the setting on disk.
+
+export struct MediaItem {
+    title: string,
+    path: string,
+    selected: bool,
+}
+
+export global UiPrefs {
+    in-out property <bool> show-tooltips: true;
+    callback tooltips-toggled(bool);
+}
+
+// test for backintime
+// Reusable icon button supporting both SVG path commands and `modernz-icons` ligatures.
+// Features:
+// - Hover scale animation (`hover-scale`) + `#FF8232` accent highlight
+// - Directional floating tooltips (`tooltip-above`, `tooltip-left`, `tooltip-right`)
+// - Independent left/right click auto-repeat timer (`held-button`: 0=none, 1=left, 2=right)
+
+component IconButton inherits Rectangle {
+    in property <string> icon-commands;
+    in property <string> icon-ligature: "";
+    in property <color> icon-color: #ffffff;
+    in property <color> hover-color: #FF8232;
+    in property <length> icon-size: 18px;
+    in property <float> hover-scale: 1.25;
+    in property <color> bg-color: Palette.control-background;
+    in property <bool> show-border: false;
+    in property <string> tooltip: "";
+    in property <bool> tooltip-above: false;
+    in property <bool> tooltip-right: false;
+    in property <bool> tooltip-left: false;
+    in property <bool> auto-repeat: false;
+    callback clicked();
+    callback right-clicked();
+
+    width: root.icon-size * max(1.0, root.hover-scale) + 8px;
+    height: root.icon-size * max(1.0, root.hover-scale) + 8px;
+    border-radius: 5px;
+    border-width: root.show-border ? 1px : 0px;
+    border-color: Palette.border;
+
+    background: touch.pressed ? root.bg-color.darker(0.15)
+        : (touch.has-hover ? root.bg-color.brighter(0.18)
+        : root.bg-color);
+
+    if root.icon-ligature == "": Path {
+        width: touch.has-hover ? root.icon-size * root.hover-scale : root.icon-size;
+        height: touch.has-hover ? root.icon-size * root.hover-scale : root.icon-size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon-commands;
+        fill: touch.has-hover ? root.hover-color : root.icon-color;
+        animate width, height, fill {
+            duration: 150ms;
+            easing: ease-in-out;
+        }
+    }
+
+    if root.icon-ligature != "": Text {
+        text: root.icon-ligature;
+        font-family: "modernz-icons";
+        font-size: touch.has-hover ? root.icon-size * root.hover-scale : root.icon-size;
+        color: touch.has-hover ? root.hover-color : root.icon-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate font-size, color {
+            duration: 150ms;
+            easing: ease-in-out;
+        }
+    }
+
+    property <int> hold-ticks: 0;
+    property <int> held-button: 0;
+    out property <bool> is-repeating: false;
+
+    Timer {
+        interval: 120ms;
+        running: root.auto-repeat && root.held-button != 0;
+        triggered => {
+            root.hold-ticks += 1;
+            if (root.hold-ticks >= 3) {
+                root.is-repeating = true;
+                if (root.held-button == 1) {
+                    root.clicked();
+                } else if (root.held-button == 2) {
+                    root.right-clicked();
+                }
+                root.is-repeating = false;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.hold-ticks = 0;
+                if (event.button == PointerEventButton.left) {
+                    root.held-button = 1;
+                    root.clicked();
+                } else if (event.button == PointerEventButton.right) {
+                    root.held-button = 2;
+                    root.right-clicked();
+                }
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                root.held-button = 0;
+                root.hold-ticks = 0;
+            }
+        }
+    }
+
+    if UiPrefs.show-tooltips && touch.has-hover && root.tooltip != "": Rectangle {
+        x: root.tooltip-above ? (root.tooltip-left ? 0px : min(parent.width - self.width + 6px, (parent.width - self.width) / 2))
+            : root.tooltip-right ? (parent.width + 8px)
+            : root.tooltip-left ? (-self.width - 8px)
+            : min(parent.width - self.width + 6px, (parent.width - self.width) / 2);
+        y: root.tooltip-above ? (-self.height - 6px)
+            : (root.tooltip-right || root.tooltip-left) ? ((parent.height - self.height) / 2)
+            : (parent.height + 6px);
+
+        width: tip-text.preferred-width + 14px;
+        height: 24px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: #3f3f46;
+        background: #18181b;
+        z: 100;
+
+        tip-text := Text {
+            text: root.tooltip;
+            color: #f4f4f5;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Reusable row for the main menu and right-click context menu (16x16 icon + 15px label).
+component MenuItemRow inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-commands;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 6px;
+    background: (root.enabled && touch.has-hover) ? #3f3f46 : transparent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        alignment: start;
+
+        Rectangle {
+            width: 18px;
+            height: 100%;
+
+            Path {
+                width: 16px;
+                height: 16px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                fill: root.enabled ? #e4e4e7 : #71717a;
+                commands: root.icon-commands;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.enabled ? #f4f4f5 : #71717a;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component ShortcutRow inherits Rectangle {
+    in property <string> keys;
+    in property <string> action;
+
+    height: 30px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: stretch;
+
+        Rectangle {
+            width: 155px;
+            height: 24px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: #3f3f46;
+            background: #18181b;
+
+            Text {
+                text: root.keys;
+                color: #FF8232;
+                font-size: 14px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.action;
+            color: #e4e4e7;
+            font-size: 15px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Manage your Playlist";
+    preferred-width: 540px;
+    preferred-height: 650px;
+    min-width: 350px;
+    min-height: 400px;
+    background: #18181b;
+//    no-frame: true;
+    forward-focus: key-handler;
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
+    changed playlist-font-size => {
+        root.font-size-changed(root.playlist-font-size / 1px);
+    }
+
+   // For Testing the Scrollbars
+    // in property <[MediaItem]> media-list: [
+    //     { title: "01 - Short Track.mp4", path: "", selected: false },
+    //     {
+    //         title: "02 - Very Long Video File Name That Extends Far Beyond The Window Width To Trigger Horizontal Scrolling.mkv",
+    //         path: "",
+    //         selected: false
+    //     },
+    //     { title: "03 - Track.mp4", path: "", selected: false },
+    //     { title: "04 - Track.mp4", path: "", selected: false },
+    //     { title: "05 - Track.mp4", path: "", selected: false },
+    //     { title: "06 - Track.mp4", path: "", selected: false },
+    //     { title: "07 - Track.mp4", path: "", selected: false },
+    //     { title: "08 - Track.mp4", path: "", selected: false },
+    //     { title: "09 - Track.mp4", path: "", selected: false },
+    //     { title: "10 - Track.mp4", path: "", selected: false },
+    //     { title: "11 - Track.mp4", path: "", selected: false },
+    //     { title: "12 - Track.mp4", path: "", selected: false },
+    //     { title: "13 - Track.mp4", path: "", selected: false },
+    //     { title: "14 - Track.mp4", path: "", selected: false },
+    //     { title: "15 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     { title: "16 - Track.mp4", path: "", selected: false },
+    //     {
+    //         title: "02 - Very Long Video File Name That Extends Far Beyond The Window Width To Trigger Horizontal Scrolling.mkv",
+    //         path: "",
+    //         selected: false
+    //     },
+    // ];
+
+    // State pushed from Rust (`src/main.rs`) every poll tick or playlist update
+    in property <[MediaItem]> media-list;
+    in property <string> current-folder;
+    in property <string> app-version: "0.1.0";
+    in-out property <bool> show-context-menu: false;
+    in-out property <length> context-menu-x: 0px;
+    in-out property <length> context-menu-y: 0px;
+    in-out property <int> selected-count: 0;
+    in-out property <int> last-selected-index: -1;
+    in-out property <int> current-index: -1;
+    in-out property <string> search-query: "";
+    in-out property <bool> is-paused: true;
+    in-out property <bool> show-drop-prompt: false;
+    in-out property <int> dropped-count: 0;
+    // UI overlay visibility toggles (only one popup/modal shown at a time)
+    in-out property <bool> show-menu: false;
+    in-out property <bool> show-shortcuts: false;
+    in-out property <bool> show-about: false;
+    in-out property <float> progress-percent: 0.0;
+    in-out property <string> elapsed-time: "00:00";
+    in-out property <string> total-time: "00:00";
+    in-out property <float> duration-seconds: 0.0;
+    in-out property <int> loop-mode: 0;
+    in-out property <bool> shuffle-enabled: false;
+    in-out property <bool> show-url-prompt: false;
+    in-out property <bool> url-prompt-append: false;
+    in-out property <string> url-input-text: "";
+    in-out property <bool> show-search: false;
+    in-out property <bool> search-focused: false;
+    in-out property <bool> reorder-mode: false;
+    in-out property <length> playlist-font-size: 15px;
+    in-out property <bool> show-settings: false;
+    in-out property <int> left-click-seek: 5;     // 1..15, step 1
+    in-out property <int> right-click-seek: 30;   // 20..60, step 10
+    in-out property <int> arrow-seek: 10;         // 1..60, step 1
+    in-out property <bool> has-clipboard-url: false;
+    in-out property <int> focused-index: -1;
+
+    callback seek-relative(float, bool);
+    callback seek-percent(float);
+    callback play-index(int);
+    callback pick-folder();
+    callback pick-file();
+    callback toggle-play-pause();
+    callback play-prev();
+    callback play-next();
+    callback cycle-loop();
+    callback search-changed(string);
+    callback drop-replace();
+    callback drop-append();
+    callback append-file();
+    callback append-folder();
+    callback save-playlist();
+    callback toggle-select(int, bool);
+    callback clear-selection();
+    callback remove-selected();
+    callback select-for-context(int);
+    callback toggle-shuffle();
+    callback toggle-always-on-top();
+    callback paste-clipboard();
+    callback submit-url(string, bool);
+    callback move-selected(int); // -2 = top, -1 = up, 1 = down, 2 = bottom
+    callback save-reordered-playlist();
+    callback font-size-changed(float);
+    callback settings-changed(int, int, int, bool);
+    callback check-clipboard-url();
+    callback select-single(int);
+
+    // One-shot 16ms timer used to center `current-index` inside `ListView` after layout settles
+    scroll-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.current-index >= 0 && root.media-list.length > 0 && list.content-height > list.height) {
+                let row-h = list.content-height / root.media-list.length;
+                let target-y = -(root.current-index * row-h) + (list.height / 2) - (row-h / 2);
+                list.content-y = Math.clamp(
+                    target-y,
+                    -(list.content-height - list.height),
+                                            0px);
+            }
+        }
+    }
+
+    property <int> pending-dblclick-idx: -1;
+
+    dblclick-timer := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.pending-dblclick-idx = -1;
+        }
+    }
+
+    public function scroll-to-current() {
+        scroll-timer.running = true;
+    }
+
+    public function scroll-to-index(idx: int) {
+        if (idx >= 0 && root.media-list.length > 0 && list.content-height > list.visible-height) {
+            let row-h = list.content-height / root.media-list.length;
+            let target-y = idx * row-h - (list.visible-height - row-h) / 2;
+            list.content-y = -Math.clamp(target-y, 0px, list.content-height - list.visible-height);
+        }
+    }
+
+    // Central keyboard handler. Buttons call `key-handler.focus()` after clicks
+    // so Space, Delete, and Arrow keys keep working immediately.
+    // Shortcuts touching Space, Delete, or Left/Right Arrows check `!search-input.has-focus`
+    // so typing and cursor movement inside the search box still work normally.
+    key-handler := FocusScope {
+        key-pressed(event) => {
+            if ((event.modifiers.control && (event.text == "f" || event.text == "F")) || event.text == "/") {
+                root.show-search = true;
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "t" || event.text == "T")) {
+                UiPrefs.show-tooltips = !UiPrefs.show-tooltips;
+                UiPrefs.tooltips-toggled(UiPrefs.show-tooltips);
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "v" || event.text == "V")) {
+                root.paste-clipboard();
+                return accept;
+            }
+            if (root.show-url-prompt) {
+                root.show-url-prompt = false;
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (root.show-search || root.search-query != "") {
+                    root.search-query = "";
+                    root.search-changed("");
+                    root.show-search = false;
+                    key-handler.focus();
+                    return accept;
+                }
+                if (root.reorder-mode) {
+                    root.reorder-mode = false;
+                    root.save-reordered-playlist();
+                    key-handler.focus();
+                    return accept;
+                }
+                if (root.show-shortcuts) {
+                    root.show-shortcuts = false;
+                    return accept;
+                }
+                if (root.show-about) {
+                    root.show-about = false;
+                    return accept;
+                }
+                if (root.show-context-menu) {
+                    root.show-context-menu = false;
+                    return accept;
+                }
+                if (root.selected-count > 0) {
+                    root.clear-selection();
+                    return accept;
+                }
+                if (root.search-query != "") {
+                    root.search-query = "";
+                    root.search-changed("");
+                }
+                if (root.show-settings) {
+                    root.show-settings = false;
+                    key-handler.focus();
+                    return accept;
+                }
+                key-handler.focus();
+                return accept;
+            }
+            if (event.text == " ") {
+                root.toggle-play-pause();
+                return accept;
+            }
+            if (event.text == Key.Delete && root.selected-count > 0) {
+                root.remove-selected();
+                return accept;
+            }
+            if (event.text == Key.UpArrow && root.media-list.length > 0) {
+                let base = root.last-selected-index >= 0 ? root.last-selected-index : root.current-index;
+                let next = base > 0 ? base - 1 : 0;
+                root.select-single(next);
+                root.scroll-to-index(next);
+                return accept;
+            }
+            if (event.text == Key.DownArrow && root.media-list.length > 0) {
+                let base = root.last-selected-index >= 0 ? root.last-selected-index : root.current-index;
+                let next = base < 0 ? 0 : min(root.media-list.length - 1, base + 1);
+                root.select-single(next);
+                root.scroll-to-index(next);
+                return accept;
+            }
+            if (event.text == Key.PageUp && root.media-list.length > 0) {
+                let base = root.last-selected-index >= 0 ? root.last-selected-index : root.current-index;
+                let step = max(1, Math.floor(list.visible-height / (root.playlist-font-size + 23px)));
+                let next = base < 0 ? 0 : max(0, base - step);
+                root.select-single(next);
+                root.scroll-to-index(next);
+                return accept;
+            }
+            if (event.text == Key.PageDown && root.media-list.length > 0) {
+                let base = root.last-selected-index >= 0 ? root.last-selected-index : root.current-index;
+                let step = max(1, Math.floor(list.visible-height / (root.playlist-font-size + 23px)));
+                let next = base < 0 ? 0 : min(root.media-list.length - 1, base + step);
+                root.select-single(next);
+                root.scroll-to-index(next);
+                return accept;
+            }
+            if (event.text == Key.Return && (root.last-selected-index >= 0 || root.current-index >= 0)) {
+                let target = root.last-selected-index >= 0 ? root.last-selected-index : root.current-index;
+                root.clear-selection();
+                root.last-selected-index = -1;
+                root.play-index(target);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.seek-relative(-root.arrow-seek, !event.repeat);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.seek-relative(root.arrow-seek, !event.repeat);
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalBox {
+            padding: 16px;
+            spacing: 10px;   // padding all around
+
+
+
+            Rectangle {
+                height: 32px;
+                width: 100%;
+
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: "mpv-playlist-manager";
+                    color: #f4f4f5;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                menu-btn := IconButton {
+                    x: 0px;
+                    y: (parent.height - self.height) / 2;
+                    width: 38px;
+                    height: 32px;
+                    icon-size: 28px;
+                    icon-color: white;
+                    bg-color: #18181b;
+                    tooltip: "Menu";
+                    tooltip-right: true;
+                    icon-commands: "M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z";
+                    clicked => {
+                        root.show-menu = !root.show-menu;
+                    }
+                }
+
+                pin-btn := IconButton {
+                    x: parent.width - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: 38px;
+                    height: 32px;
+                    icon-size: 24px;
+                    icon-color: root.always-on-top ? #FF8232 : white;
+                    bg-color: #18181b;
+                    tooltip: root.always-on-top ? "OnTop" : "OnTop Off";
+                    tooltip-left: true;
+                    // Classic Angled Pushpin (Filled — Best Match for Material Icons)
+                    icon-commands: "M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z";
+                    // Tilted Diagonal Pushpin (45° Angle)
+                    //icon-commands: "M16 3l5 5-1.41 1.41-1.79-1.79-4.24 4.24.71 2.83-1.42 1.41-3.53-3.53-4.95 4.95-1.42-1.42 4.95-4.95-3.53-3.53 1.41-1.42 2.83.71 4.24-4.24-1.79-1.79L16 3z";
+                    // Outline Pushpin (Lighter Visual Weight)
+                    //icon-commands: "M14 4v5c0 1.12.37 2.16 1 3H9c.65-.86 1-1.9 1-3V4h4m3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1z";
+                    //icon-ligature: "fluent_pip_alt";
+                    clicked => {
+                        root.always-on-top = !root.always-on-top;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                padding-top: 8px;
+                height: 38px;
+                alignment: space-between;
+
+                Text {
+                    height: 30px;
+                    text: root.media-list.length == 0 ? "(0/0)  Items"
+                        : ("(" + (root.current-index >= 0 ? root.current-index + 1 : 0) + "/" + root.media-list.length
+                        + (root.media-list.length == 1 ? ")  Item" : ")  Items"));
+                    color: #ffffff;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    IconButton {
+                        width: 34px;
+                        height: 30px;
+                        icon-size: 18px;
+                        bg-color: #18181b;
+                        icon-color: root.playlist-font-size > 11px ? #ffffff : #71717a;
+                        tooltip: "Decrease Font Size";
+                        tooltip-above: true;
+                        auto-repeat: true;
+                        icon-commands: "M5 17h14v2H5v-2zm4.5-4.2h5l.9 2.2h2.1L12.75 4h-1.5L6.5 15h2.1l.9-2.2zM12 5.98L13.87 11h-3.74L12 5.98z";
+                        clicked => {
+                            root.playlist-font-size = max(11px, root.playlist-font-size - 1px);
+                        }
+                    }
+
+                    IconButton {
+                        width: 34px;
+                        height: 30px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        icon-color: root.playlist-font-size < 28px ? #ffffff : #71717a;
+                        tooltip: "Increase Font Size";
+                        tooltip-above: true;
+                        auto-repeat: true;
+                        icon-commands: "M5 17h14v2H5v-2zm4.5-4.2h5l.9 2.2h2.1L12.75 4h-1.5L6.5 15h2.1l.9-2.2zM12 5.98L13.87 11h-3.74L12 5.98z";
+                        clicked => {
+                            root.playlist-font-size = min(28px, root.playlist-font-size + 1px);
+                        }
+                    }
+
+                    IconButton {
+                        width: 34px;
+                        height: 30px;
+                        icon-size: 20px;
+                        bg-color: #18181b;
+                        icon-color: root.reorder-mode ? #FF8232 : #ffffff;
+                        tooltip: root.reorder-mode ? "Done Reordering (Save)" : "Reorder Playlist";
+                        tooltip-above: true;
+                        icon-commands: "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2zm15 2v-4l-3 3 3 3v-2zm2-2v4l3-3-3-3v2z";
+                        clicked => {
+                            if (root.reorder-mode) {
+                                root.reorder-mode = false;
+                                root.save-reordered-playlist();
+                               // root.clear-selection()
+                            } else {
+                                if (root.show-search || root.search-query != "") {
+                                    root.search-query = "";
+                                    root.search-changed("");
+                                    root.show-search = false;
+                                    root.search-focused = false;
+                                }
+                                root.reorder-mode = true;
+                            }
+                            key-handler.focus();
+                        }
+                    }
+
+                    IconButton {
+                        width: 34px;
+                        height: 30px;
+                        icon-size: 20px;
+                        bg-color: #18181b;
+                        icon-color: (root.show-search || root.search-query != "") ? #FF8232 : #ffffff;
+                        tooltip: root.show-search ? "Hide Search" : "Search Playlist (Ctrl+F)";
+                        tooltip-above: true;
+                        icon-commands: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z";
+                        clicked => {
+                            if (root.show-search) {
+                                root.search-query = "";
+                                root.search-changed("");
+                                root.show-search = false;
+                                root.search-focused = false;
+                                key-handler.focus();
+                            } else {
+                                root.show-search = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.reorder-mode: HorizontalLayout {
+                z: 1;
+                height: 34px;
+                alignment: center;
+                spacing: 12px;
+
+                IconButton {
+                    width: 40px;
+                    height: 32px;
+                    icon-size: 20px;
+                    bg-color: #27272a;
+                    icon-color: root.selected-count > 0 ? #ffffff : #71717a;
+                    tooltip: "Move to Top";
+                    icon-commands: "M4 5h16v2H4V5zm8 4l-6 6h4v4h4v-4h4l-6-6z";
+                    clicked => {
+                        if (root.selected-count > 0) {
+                            root.move-selected(-2);
+                        }
+                    }
+                }
+
+                IconButton {
+                    width: 40px;
+                    height: 32px;
+                    icon-size: 20px;
+                    bg-color: #27272a;
+                    icon-color: root.selected-count > 0 ? #ffffff : #71717a;
+                    tooltip: "Move Up";
+                    auto-repeat: true;
+                    icon-commands: "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z";
+                    clicked => {
+                        if (root.selected-count > 0) {
+                            root.move-selected(-1);
+                        }
+                    }
+                }
+
+                IconButton {
+                    width: 40px;
+                    height: 32px;
+                    icon-size: 20px;
+                    bg-color: #27272a;
+                    icon-color: root.selected-count > 0 ? #ffffff : #71717a;
+                    tooltip: "Move Down";
+                    auto-repeat: true;
+                    icon-commands: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z";
+                    clicked => {
+                        if (root.selected-count > 0) {
+                            root.move-selected(1);
+                        }
+                    }
+                }
+
+                IconButton {
+                    width: 40px;
+                    height: 32px;
+                    icon-size: 20px;
+                    bg-color: #27272a;
+                    icon-color: root.selected-count > 0 ? #ffffff : #71717a;
+                    tooltip: "Move to Bottom";
+                    icon-commands: "M4 17h16v2H4v-2zm8-2l6-6h-4V5h-4v4H6l6 6z";
+                    clicked => {
+                        if (root.selected-count > 0) {
+                            root.move-selected(2);
+                        }
+                    }
+                }
+            }
+
+            if root.show-search: HorizontalLayout {
+                height: 34px;
+
+                search-input := LineEdit {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    height: 34px;
+                    font-size: 16px;
+                    placeholder-text: "Search playlist...";
+                    text <=> root.search-query;
+                    init => {
+                        self.focus();
+                    }
+                    changed has-focus => {
+                        root.search-focused = self.has-focus;
+                    }
+                    edited => {
+                        root.search-changed(self.text);
+                    }
+                    accepted => {
+                        key-handler.focus();
+                    }
+                }
+            }
+
+            // Playlist container (`clip: true` keeps scrolled rows inside rounded bounds)
+            Rectangle {
+//                 clip: true;
+//                 z: 2;
+//                 background: #121215;
+//                 border-radius: 8px;
+//                 border-width: 1px;
+//                 border-color: #FF8232;
+                VerticalLayout {
+                    padding-bottom: 12px;
+                    padding-right: 12px;
+                    spacing: 2px;
+                // System scrollbars are disabled (`always-off`) in favor of custom `#52525b` / `#FF8232` bars.
+                // Row width uses `max(list.visible-width, row-layout.preferred-width)` without `elide`
+                // so long filenames expand `list.content-width` and activate the horizontal scrollbar.
+                list := ListView {
+                        width: 100%;
+                        height: 100%;
+                        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                        for item[idx] in root.media-list: Rectangle {
+                            width: max(list.visible-width, row-layout.preferred-width);
+                            height: root.playlist-font-size + 21px;
+                        //height: 30px;
+                        border-radius: 6px;
+                            border-width: item.selected ? 2px : 0px;
+                            border-color: #FF8232;
+                            background: idx == root.current-index ? #3f3f46
+                                : (item.selected ? #3b2a1e
+                                : (touch.has-hover ? #27272a : #1f1f23));
+
+                            row-layout := HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: scrollbar.needed ? 18px : 12px;
+
+                                Text {
+                                    text: (idx == root.current-index ? "▶  " : "") + item.title;
+                                    color: idx == root.current-index ? #FF8232 : #e4e4e7;
+                                    font-size: root.playlist-font-size;
+                                //font-size: 16px;
+                                font-weight: idx == root.current-index ? 700 : 400;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            touch := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down) {
+                                        key-handler.focus();
+                                        if (event.button == PointerEventButton.right) {
+                                            if (!item.selected) {
+                                                root.select-for-context(idx);
+                                            }
+                                            root.check-clipboard-url();
+                                            root.context-menu-x = clamp(self.absolute-position.x + self.mouse-x, 8px, root.width - 203px);
+                                            root.context-menu-y = clamp(self.absolute-position.y + self.mouse-y, 8px, root.height - (root.has-clipboard-url ? 150px : 107px));
+                                            root.show-context-menu = true;
+                                        } else if (event.button == PointerEventButton.left) {
+                                            root.show-context-menu = false;
+                                            if (!event.modifiers.shift && !event.modifiers.control && root.pending-dblclick-idx == idx) {
+                                                dblclick-timer.running = false;
+                                                root.pending-dblclick-idx = -1;
+                                                if (root.selected-count > 0) {
+                                                    root.clear-selection();
+                                                }
+                                                root.last-selected-index = -1;
+                                                root.play-index(idx);
+                                            } else {
+                                                root.pending-dblclick-idx = idx;
+                                                dblclick-timer.running = false;
+                                                dblclick-timer.running = true;
+                                                if (event.modifiers.shift) {
+                                                    root.toggle-select(idx, true);
+                                                } else if (event.modifiers.control) {
+                                                    root.toggle-select(idx, false);
+                                                } else {
+                                                    if (root.selected-count > 0) {
+                                                        root.clear-selection();
+                                                    }
+                                                    root.toggle-select(idx, false);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Custom vertical scrollbar (shrinks by 10px at bottom if `hscrollbar` is also visible)
+                scrollbar := Rectangle {
+                    property <bool> needed: list.content-height > list.visible-height;
+                    visible: self.needed;
+//                     visible: true; // for testing
+                    x: parent.width - 10px;
+                    y: 0px;
+                    width: 10px;
+                    height: hscrollbar.needed ? (parent.height - 10px) : parent.height;
+                    border-radius: 6px;
+                    background: #141218;
+
+                    property <length> total-h: max(list.content-height, list.visible-height);
+                    property <length> thumb-h: max(28px, self.height * (list.visible-height / total-h));
+                    property <length> max-scroll: max(1px, total-h - list.visible-height);
+
+                    Rectangle {
+                        width: parent.width;
+                        height: scrollbar.thumb-h;
+                        border-radius: 6px;
+                        border-width: 0px;
+                        background: scroll-touch.pressed ? #FF8232
+                            : (scroll-touch.has-hover ? #ffffff
+                            : #52525b);
+                        y: clamp((-list.content-y / scrollbar.max-scroll) * (parent.height - self.height), 0px, parent.height - self.height);
+                    }
+
+                    scroll-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        moved => {
+                            if (self.pressed && scrollbar.height > scrollbar.thumb-h) {
+                                list.content-y = -clamp(
+                                    (self.mouse-y - scrollbar.thumb-h / 2) / (scrollbar.height - scrollbar.thumb-h),
+                                                        0.0,
+                                                        1.0) * scrollbar.max-scroll;
+                            }
+                        }
+                        clicked => {
+                            if (scrollbar.height > scrollbar.thumb-h) {
+                                list.content-y = -clamp(
+                                    (self.mouse-y - scrollbar.thumb-h / 2) / (scrollbar.height - scrollbar.thumb-h),
+                                                        0.0,
+                                                        1.0) * scrollbar.max-scroll;
+                            }
+                        }
+                    }
+                }
+
+                // HorizontalLayout {
+                //     height: 20px;
+                //     alignment: stretch;
+                // }
+
+                // Custom horizontal scrollbar (shrinks by 10px at right if `scrollbar` is also visible)
+                hscrollbar := Rectangle {
+                    property <bool> needed: list.content-width > list.visible-width;
+                    visible: self.needed;
+//                     visible: true; // for testing
+                    x: 0px;
+                    y: parent.height - 10px;
+                    width: scrollbar.needed ? (parent.width - 10px) : parent.width;
+                    height: 10px;
+                    border-radius: 6px;
+                    background: #141218;
+
+                    property <length> total-w: max(list.content-width, list.visible-width);
+                    property <length> thumb-w: max(28px, self.width * (list.visible-width / total-w));
+                    property <length> max-scroll: max(1px, total-w - list.visible-width);
+
+                    Rectangle {
+                        height: parent.height;
+                        width: hscrollbar.thumb-w;
+                        border-radius: 6px;
+                        border-width: 0px;
+                        background: hscroll-touch.pressed ? #FF8232
+                            : (hscroll-touch.has-hover ? #ffffff
+                            : #52525b);
+                        x: clamp((-list.content-x / hscrollbar.max-scroll) * (parent.width - self.width), 0px, parent.width - self.width);
+                    }
+
+                    hscroll-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        moved => {
+                            if (self.pressed && hscrollbar.width > hscrollbar.thumb-w) {
+                                list.content-x = -clamp(
+                                    (self.mouse-x - hscrollbar.thumb-w / 2) / (hscrollbar.width - hscrollbar.thumb-w),
+                                                        0.0,
+                                                        1.0) * hscrollbar.max-scroll;
+                            }
+                        }
+                        clicked => {
+                            if (hscrollbar.width > hscrollbar.thumb-w) {
+                                list.content-x = -clamp(
+                                    (self.mouse-x - hscrollbar.thumb-w / 2) / (hscrollbar.width - hscrollbar.thumb-w),
+                                                        0.0,
+                                                        1.0) * hscrollbar.max-scroll;
+                            }
+                        }
+                    }
+                }
+            }
+
+            //             Rectangle {
+// //                 z: 1;   <--- this toggles order of window ontop
+// //                 background: #202024;
+//                 border-radius: 1px;
+//                 border-width: 1px;
+//                 border-color: #FF8232;
+//
+//                 VerticalLayout {
+//                     padding: 0px;
+//                     spacing: 0px;
+
+            HorizontalLayout {
+                height: 20px;
+                spacing: 10px;
+                alignment: stretch;
+
+                Text {
+                    text: root.current-index < 0 ? "--:--" : root.elapsed-time;
+                    color: #FF8232;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                seek-container := Rectangle {
+                    horizontal-stretch: 1;
+                    height: 20px;
+
+                    property <float> clamped-progress: Math.clamp(root.progress-percent / 100.0, 0.0, 1.0);
+                    property <float> hover-ratio: seek-touch.pressed
+                        ? self.clamped-progress
+                        : (self.width > 0px ? Math.clamp(seek-touch.mouse-x / self.width, 0.0, 1.0) : 0.0);
+                    property <int> preview-secs: Math.round(self.hover-ratio * root.duration-seconds);
+                    property <int> preview-h: Math.floor(self.preview-secs / 3600);
+                    property <int> preview-m: Math.floor(Math.mod(self.preview-secs, 3600) / 60);
+                    property <int> preview-s: Math.mod(self.preview-secs, 60);
+                    property <string> preview-text: (self.preview-h > 0 ? (self.preview-h + ":" + (self.preview-m < 10 ? "0" : "") + self.preview-m) : self.preview-m)
+                        + ":" + (self.preview-s < 10 ? "0" : "") + self.preview-s;
+
+                    // Track background
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 100%;
+                        height: (seek-touch.has-hover || seek-touch.pressed) ? 6px : 4px;
+                        border-radius: self.height / 2;
+                        background: #3f3f46;
+
+                        // Filled progress bar
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 100%;
+                            width: parent.width * seek-container.clamped-progress;
+                            border-radius: parent.border-radius;
+                            background: root.current-index < 0 ? #71717a : #FF8232;
+                        }
+                    }
+
+                    // Small round seekbar handle
+                    if root.current-index >= 0: Rectangle {
+                        property <length> knob-size: seek-touch.pressed ? 15px : (seek-touch.has-hover ? 13px : 11px);
+                        width: self.knob-size;
+                        height: self.knob-size;
+                        border-radius: self.knob-size / 2;
+                        background: #C96508;
+                        border-width: 2px;
+                        border-color: #FF8232;
+                        x: Math.clamp(
+                            parent.width * seek-container.clamped-progress - self.width / 2,
+                            0px,
+                            max(0px, parent.width - self.width));
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    // Floating timestamp tooltip while hovering or dragging handle
+                    if root.current-index >= 0 && root.duration-seconds > 0.0 && (seek-touch.has-hover || seek-touch.pressed): Rectangle {
+                        width: preview-label.preferred-width + 12px;
+                        height: 22px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: #3f3f46;
+                        background: #18181b;
+                        z: 100;
+                        x: Math.clamp(
+                            parent.width * seek-container.hover-ratio - self.width / 2,
+                            0px,
+                            max(0px, parent.width - self.width));
+                        y: -self.height - 6px;
+
+                        preview-label := Text {
+                            text: seek-container.preview-text;
+                            color: #f4f4f5;
+                            font-size: 16px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    seek-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.current-index >= 0 && self.width > 0px) {
+                                root.progress-percent = Math.clamp((self.mouse-x / self.width) * 100.0, 0.0, 100.0);
+                                root.seek-percent(root.progress-percent);
+                            }
+                            key-handler.focus();
+                        }
+                        moved => {
+                            if (self.pressed && root.current-index >= 0 && self.width > 0px) {
+                                root.progress-percent = Math.clamp((self.mouse-x / self.width) * 100.0, 0.0, 100.0);
+                                root.seek-percent(root.progress-percent);
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.current-index < 0 ? "--:--" : root.total-time;
+                    color: #FF8232;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+//                 }
+//             }
+
+            Rectangle {
+// // //                 z: 1;   <--- this toggles order of window ontop
+// // //                 background: #202024;
+//                 border-radius: 1px;
+//                 border-width: 1px;
+//                 border-color: #FF8232;
+//                 height: 36px;
+//                 width: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    height: 100%;
+
+                    IconButton {
+                        width: 38px;
+                        height: 32px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        icon-color: root.shuffle-enabled ? #FF8232 : #ffffff;
+                        tooltip: root.shuffle-enabled ? "Shuffle: On" : "Shuffle: Off";
+                        tooltip-above: true;
+                        tooltip-left: true;
+                        icon-ligature: root.shuffle-enabled ? "fluent_shuffle_on_filled" : "fluent_shuffle_filled";
+                        clicked => {
+                            root.toggle-shuffle();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    height: 100%;
+
+                    IconButton {
+                        width: 42px;
+                        height: 34px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        tooltip: "Previous";
+                        tooltip-above: true;
+                        icon-ligature: "fluent_skip_previous_filled";
+                        clicked => {
+                            root.play-prev();
+                        }
+                    }
+
+                    // Rewind button
+                    rew-btn := IconButton {
+                        width: 38px;
+                        height: 34px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        tooltip: "-" + root.left-click-seek + "s | -" + root.right-click-seek + "s";
+                        tooltip-above: true;
+                        auto-repeat: true;
+                        icon-ligature: "fluent_skip_back_filled";
+                        clicked => {
+                            root.seek-relative(-root.left-click-seek, !rew-btn.is-repeating);
+                        }
+                        right-clicked => {
+                            root.seek-relative(-root.right-click-seek, !rew-btn.is-repeating);
+                        }
+                    }
+
+                    IconButton {
+                        width: 50px;
+                        height: 34px;
+                        icon-size: 26px;
+                        bg-color: #18181b;
+                        tooltip: root.is-paused ? "Play" : "Pause";
+                        tooltip-above: true;
+                        icon-ligature: root.is-paused ? "fluent_play_arrow_filled" : "fluent_pause_filled";
+                        clicked => {
+                            root.toggle-play-pause();
+                        }
+                    }
+
+                    // Forward button (right below Rewind)
+                    fwd-btn := IconButton {
+                        width: 38px;
+                        height: 34px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        tooltip: "+" + root.left-click-seek + "s | +" + root.right-click-seek + "s";
+                        tooltip-above: true;
+                        auto-repeat: true;
+                        icon-ligature: "fluent_skip_forward_filled";
+                        clicked => {
+                            root.seek-relative(root.left-click-seek, !fwd-btn.is-repeating);
+                        }
+                        right-clicked => {
+                            root.seek-relative(root.right-click-seek, !fwd-btn.is-repeating);
+                        }
+                    }
+
+                    IconButton {
+                        width: 42px;
+                        height: 34px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        tooltip: "Next";
+                        tooltip-above: true;
+                        icon-ligature: "fluent_skip_next_filled";
+                        clicked => {
+                            root.play-next();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    height: 100%;
+
+                    IconButton {
+                        width: 38px;
+                        height: 32px;
+                        icon-size: 22px;
+                        bg-color: #18181b;
+                        icon-color: root.loop-mode == 0 ? #ffffff : #FF8232;
+                        tooltip: root.loop-mode == 1 ? "Loop: Current File"
+                            : (root.loop-mode == 2 ? "Loop: Playlist" : "Loop: Off");
+                        tooltip-above: true;
+                        icon-ligature: root.loop-mode == 1 ? "fluent_repeat_one_filled"
+                            : (root.loop-mode == 2 ? "fluent_repeat_on_filled"
+                            : "fluent_repeat_filled");
+                        clicked => {
+                            root.cycle-loop();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drag-and-drop action modal
+    if root.show-drop-prompt: Rectangle {
+        background: #00000099;
+
+        TouchArea {
+            clicked => {
+                root.show-drop-prompt = false;
+                key-handler.focus();
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 160px;
+            height: 190px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #FF8232;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: root.dropped-count == 1 ? "1 Item(s)" : root.dropped-count + " Items";
+                    color: #f4f4f5;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #3f3f46;
+                }
+
+                // 1. Open (Replace current playlist)
+                Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: open-touch.has-hover ? #FF8232 : #3f3f46;
+
+                    open-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-drop-prompt = false;
+                            root.drop-replace();
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Open";
+                        color: open-touch.has-hover ? #18181b : #f4f4f5;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 2. Append (Add to end of playlist)
+                Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: append-touch.has-hover ? #FF8232 : #3f3f46;
+
+                    append-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-drop-prompt = false;
+                            root.drop-append();
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Append";
+                        color: append-touch.has-hover ? #18181b : #f4f4f5;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 3. Cancel
+                Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: cancel-touch.has-hover ? #3f3f46 : transparent;
+                    border-width: 1px;
+                    border-color: #3f3f46;
+
+                    cancel-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-drop-prompt = false;
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Cancel";
+                        color: #a1a1aa;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-screen transparent backdrop `TouchArea` behind each popup closes it on outside click.
+    // An empty inner `TouchArea { }` inside the modal card stops clicks on the card from bubbling through.
+    if root.show-menu: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        z: 90;
+
+        TouchArea {
+            clicked => {
+                root.show-menu = false;
+                key-handler.focus();
+            }
+        }
+
+        Rectangle {
+            x: 16px;
+            y: 52px;
+            width: 200px;
+            height: 440px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #3f3f46;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+
+                MenuItemRow {
+                    label: "Open File...";
+                    icon-commands: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.pick-file();
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Append File...";
+                    icon-commands: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm1 13h-2v2h-2v-2H9v-2h2v-2h2v2h2v2zm-2-6V3.5L18.5 9H13z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.append-file();
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Open Folder...";
+                    icon-commands: "M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.pick-folder();
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Append Folder...";
+                    icon-commands: "M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.append-folder();
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Open URL...";
+                    icon-commands: "M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.url-prompt-append = false;
+                        root.url-input-text = "";
+                        root.show-url-prompt = true;
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Append URL...";
+                    icon-commands: "M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8v-2z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.url-prompt-append = true;
+                        root.url-input-text = "";
+                        root.show-url-prompt = true;
+                    }
+                }
+
+                Rectangle {
+                    height: 5px;
+
+                    Rectangle {
+                        y: 2px;
+                        height: 1px;
+                        width: 100%;
+                        background: #3f3f46;
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Save As...";
+                    enabled: root.media-list.length > 0;
+                    icon-commands: "M17 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.save-playlist();
+                        key-handler.focus();
+                    }
+                }
+
+                Rectangle {
+                    height: 5px;
+
+                    Rectangle {
+                        y: 2px;
+                        height: 1px;
+                        width: 100%;
+                        background: #3f3f46;
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Settings";
+                    icon-commands: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.show-settings = true;
+                    }
+                }
+
+                MenuItemRow {
+                    label: "Shortcuts";
+                    icon-commands: "M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.show-shortcuts = true;
+                    }
+                }
+
+                MenuItemRow {
+                    label: "About";
+                    icon-commands: "M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z";
+                    clicked => {
+                        root.show-menu = false;
+                        root.show-about = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-context-menu: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        z: 95;
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.show-context-menu = false;
+                    key-handler.focus();
+                }
+            }
+        }
+
+        Rectangle {
+            x: root.context-menu-x;
+            y: root.context-menu-y;
+            width: 170px;
+            height: root.has-clipboard-url ? 142px : 99px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #FF8232;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                // 1. Delete selected item(s)
+                Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: del-ctx-touch.has-hover ? #FF8232 : #3f3f46;
+
+                    del-ctx-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-context-menu = false;
+                            root.remove-selected();
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Delete (" + root.selected-count + ")";
+                        color: del-ctx-touch.has-hover ? #18181b : #f4f4f5;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 2. Paste URL Link (only shown when clipboard holds http:// or https://)
+                if root.has-clipboard-url: Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: paste-ctx-touch.has-hover ? #FF8232 : #3f3f46;
+
+                    paste-ctx-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-context-menu = false;
+                            root.paste-clipboard();
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Paste URL Link";
+                        color: paste-ctx-touch.has-hover ? #18181b : #f4f4f5;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 3. Cancel (closes context menu)
+                Rectangle {
+                    height: 35px;
+                    border-radius: 6px;
+                    background: cancel-ctx-touch.has-hover ? #3f3f46 : transparent;
+                    border-width: 1px;
+                    border-color: #3f3f46;
+
+                    cancel-ctx-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-context-menu = false;
+                            root.clear-selection();
+                            key-handler.focus();
+                        }
+                    }
+
+                    Text {
+                        text: "Cancel/Clear";
+                        color: cancel-ctx-touch.has-hover ? #f4f4f5 : #a1a1aa;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-settings: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #09090bcc;
+        z: 100;
+
+        TouchArea {
+            clicked => {
+                root.show-settings = false;
+                key-handler.focus();
+            }
+        }
+
+        Rectangle {
+            width: min(360px, parent.width - 32px);
+            height: 290px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            // background: #18181b;
+            // border-color: #3f3f46;
+            border-color: #3f3f46;
+            background: #27272a;
+            border-width: 1px;
+            border-radius: 10px;
+
+            TouchArea { } // absorb clicks inside card
+
+                VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                // Header
+                    HorizontalLayout {
+                    alignment: space-between;
+
+                    Text {
+                        text: "Settings";
+                        color: #ffffff;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    IconButton {
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 18px;
+                        bg-color: #27272a;
+                        icon-color: #ffffff;
+                        icon-commands: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+                        clicked => {
+                            root.show-settings = false;
+                        }
+                    }
+                }
+
+                // 1. Left Click Seek (1..15, step 1)
+                    HorizontalLayout {
+                    height: 32px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Left Click seek amount";
+                        color: #e4e4e7;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.left-click-seek > 1 ? #ffffff : #52525b;
+                            icon-commands: "M19 13H5v-2h14v2z";
+                            clicked => {
+                                root.left-click-seek = max(1, root.left-click-seek - 1);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+
+                        Text {
+                            width: 42px;
+                            text: root.left-click-seek + "s";
+                            color: #ffffff;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.left-click-seek < 30 ? #ffffff : #52525b;
+                            icon-commands: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+                            clicked => {
+                                root.left-click-seek = min(30, root.left-click-seek + 1);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+                    }
+                }
+
+                // 2. Right Click Seek (20..60, step 10)
+                    HorizontalLayout {
+                    height: 32px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Right Click seek amount";
+                        color: #e4e4e7;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.right-click-seek > 10 ? #ffffff : #52525b;
+                            icon-commands: "M19 13H5v-2h14v2z";
+                            clicked => {
+                                root.right-click-seek = max(10, root.right-click-seek - 5);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+
+                        Text {
+                            width: 42px;
+                            text: root.right-click-seek + "s";
+                            color: #ffffff;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.right-click-seek < 60 ? #ffffff : #52525b;
+                            icon-commands: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+                            clicked => {
+                                root.right-click-seek = min(60, root.right-click-seek + 5);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+                    }
+                }
+
+                // 3. Left/Right Arrow Seek (1..60, step 1)
+                    HorizontalLayout {
+                    height: 32px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "L / R Arrow seek amount";
+                        color: #e4e4e7;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.arrow-seek > 5 ? #ffffff : #52525b;
+                            icon-commands: "M19 13H5v-2h14v2z";
+                            clicked => {
+                                root.arrow-seek = max(5, root.arrow-seek - 5);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+
+                        Text {
+                            width: 42px;
+                            text: root.arrow-seek + "s";
+                            color: #ffffff;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            icon-size: 16px;
+                            bg-color: #000000;
+                            auto-repeat: true;
+                            icon-color: root.arrow-seek < 60 ? #ffffff : #52525b;
+                            icon-commands: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+                            clicked => {
+                                root.arrow-seek = min(60, root.arrow-seek + 5);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+                    }
+                }
+
+                // Rectangle {
+                //     height: 1px;
+                //     background: #3f3f46;
+                // }
+
+                Text {
+                    text: "Single Click seeks exact. Klick+Hold seeks relative.";
+                    color: #FF8232;
+                    font-size: 12px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                // 4. Toggle Tooltips (Slider Switch)
+                    HorizontalLayout {
+                    height: 32px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Show Tooltips";
+                        color: #e4e4e7;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        width: 46px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: UiPrefs.show-tooltips ? #FF8232 : #3f3f46;
+                        animate background { duration: 150ms; }
+
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            y: 3px;
+                            x: UiPrefs.show-tooltips ? 25px : 3px;
+                            border-radius: 9px;
+                            background: #ffffff;
+                            animate x { duration: 150ms; }
+                        }
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                UiPrefs.show-tooltips = !UiPrefs.show-tooltips;
+                                UiPrefs.tooltips-toggled(UiPrefs.show-tooltips);
+                                root.settings-changed(root.left-click-seek, root.right-click-seek, root.arrow-seek, UiPrefs.show-tooltips);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-shortcuts: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #09090bcc;
+        z: 100;
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.show-shortcuts = false;
+                    key-handler.focus();
+                }
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(500px, parent.width - 32px);
+            height: 445px; // (+/-) 30px for every entry
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #3f3f46;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    alignment: stretch;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Keyboard & Mouse Shortcuts";
+                        color: #ffffff;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    IconButton {
+                        width: 32px;
+                        height: 32px;
+                        icon-size: 18px;
+                        bg-color: #27272a;
+                        tooltip: "Close";
+                        icon-commands: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+                        clicked => {
+                            root.show-shortcuts = false;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #3f3f46;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    ShortcutRow {
+                        keys: "Space";
+                        action: "Play / Pause";
+                    }
+
+                    ShortcutRow {
+                        keys: "Up / Down";
+                        action: "Move playlist selection";
+                    }
+
+                    ShortcutRow {
+                        keys: "Enter";
+                        action: "Play highlighted item";
+                    }
+
+                    ShortcutRow {
+                        keys: "Left / Right";
+                        action: "Seek -10s / +10s";
+                    }
+
+                    ShortcutRow {
+                        keys: "Ctrl + F  or  /";
+                        action: "Focus search bar";
+                    }
+
+                    ShortcutRow {
+                        keys: "Escape";
+                        action: "Clear search / selection / close popup";
+                    }
+
+                    ShortcutRow {
+                        keys: "Ctrl + Click";
+                        action: "Toggle individual item selection";
+                    }
+
+                    ShortcutRow {
+                        keys: "Shift + Click";
+                        action: "Select range of playlist items";
+                    }
+
+                    ShortcutRow {
+                        keys: "Right-Click / Del";
+                        action: "Remove selected items from playlist";
+                    }
+
+                    ShortcutRow {
+                        keys: "Ctrl + T";
+                        action: "Toggle Tooltip On / Off";
+                    }
+
+                    ShortcutRow {
+                        keys: "Click + Hold";
+                        action: "Seek continiously";
+                    }
+//                     Text {
+//                         horizontal-stretch: 1;
+//                         text: "Mouse-click + Hold = Seek continiously";
+//                         color: #FF8232;
+//                         font-size: 15px;
+//                         font-weight: 700;
+//                         vertical-alignment: center;
+//                         wrap: word-wrap;
+//                     }
+                }
+            }
+        }
+    }
+
+    if root.show-about: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #09090bcc;
+        z: 100;
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.show-about = false;
+                    key-handler.focus();
+                }
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(380px, parent.width - 32px);
+            height: 225px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #3f3f46;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: "mpv-playlist-manager";
+                            color: #ffffff;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+
+                        Text {
+                            text: "Version " + root.app-version;
+                            color: #FF8232;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                    }
+
+                    IconButton {
+                        width: 32px;
+                        height: 32px;
+                        icon-size: 18px;
+                        bg-color: #27272a;
+                        tooltip: "Close";
+                        icon-commands: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+                        clicked => {
+                            root.show-about = false;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #3f3f46;
+                }
+
+                Text {
+                    text: "A lightweight, two-way synchronized playlist manager for mpv built with Rust and Slint.";
+                    color: #e4e4e7;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "Supports .m3u/.m3u8 IPTV playlists, recursive folder scanning, drag-and-drop, and live mpv IPC control.";
+                    color: #a1a1aa;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.show-url-prompt: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #09090bcc;
+        z: 100;
+        init => {
+            url-input.focus();
+        }
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.show-url-prompt = false;
+                    key-handler.focus();
+                }
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(440px, parent.width - 32px);
+            height: 145px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #FF8232;
+            background: #27272a;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.url-prompt-append ? "Append URL to Playlist" : "Open URL";
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+
+                url-input := LineEdit {
+                    height: 36px;
+                    min-width: 0px;
+                    font-size: 15px;
+                    placeholder-text: "https://...";
+                    text <=> root.url-input-text;
+                    accepted => {
+                        if (root.url-input-text != "") {
+                            root.show-url-prompt = false;
+                            root.submit-url(root.url-input-text, root.url-prompt-append);
+                            key-handler.focus();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+
+                    Rectangle {
+                        width: 80px;
+                        height: 32px;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: #3f3f46;
+                        background: url-cancel-touch.has-hover ? #3f3f46 : transparent;
+
+                        url-cancel-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.show-url-prompt = false;
+                                key-handler.focus();
+                            }
+                        }
+
+                        Text {
+                            text: "Cancel";
+                            color: #a1a1aa;
+                            font-size: 14px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 90px;
+                        height: 32px;
+                        border-radius: 6px;
+                        background: url-ok-touch.has-hover ? #FF8232 : #3f3f46;
+
+                        url-ok-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.url-input-text != "") {
+                                    root.show-url-prompt = false;
+                                    root.submit-url(root.url-input-text, root.url-prompt-append);
+                                    key-handler.focus();
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.url-prompt-append ? "Append" : "Open";
+                            color: url-ok-touch.has-hover ? #18181b : #f4f4f5;
+                            font-size: 14px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
