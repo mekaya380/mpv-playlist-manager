@@ -1,0 +1,10 @@
+# Ignore an entire folder (e.g., third-party assets or docs)
+#docs/* linguist-vendored
+#assets/** linguist-vendored
+
+# Ignore all files with a specific extension
+#*.html linguist-vendored
+#*.min.js linguist-generated
+
+# Ignore a single specific file
+mpv/ModernZ_v0.3.3_updated/* linguist-vendored
