@@ -269,9 +269,15 @@ mp.register_script_message("set-shuffle", function(state_str)
 end)
 
 -- Optional hotkey support in mpv's input.conf hotkey or ModernZ button: `script-message toggle-shuffle`
+-- script-message toggle-shuffle                <--toggle shuffle
+-- script-message toggle-shuffle-next           <--next button (mpv default Shift+.)
+-- script-message toggle-shuffle-prev           <--preious button (mpv default Shift+,)
+
+
 mp.register_script_message("toggle-shuffle", function()
-	mp.commandv("script-message", "set-shuffle", (not shuffle_state) and "1" or "0")
-	mp.osd_message(shuffle_state and "Shuffle: On" or "Shuffle: Off")
+	local next_state = not shuffle_state
+	mp.commandv("script-message", "set-shuffle", next_state and "1" or "0")
+	mp.osd_message(next_state and "Shuffle: On" or "Shuffle: Off")
 end)
 
 -- Non-destructive shuffle Next / Prev (bind in input.conf or called on EOF)
