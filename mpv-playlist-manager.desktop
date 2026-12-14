@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=mpv Playlist Manager
+GenericName=Lightweight Playlist Manager for mpv
+Comment=Desktop playlist manager for mpv
+Exec=/usr/local/bin/mpv-playlist-manager %F
+Icon=mpv-playlist-manager
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
+Keywords=mpv;playlist;media;player;video;audio;
+MimeType=audio/x-mpegurl;application/x-mpegurl;video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;
+StartupWMClass=mpv-playlist-manager
+StartupNotify=true
+Name[de_DE]=mpv-playlist-manager.desktop
+
