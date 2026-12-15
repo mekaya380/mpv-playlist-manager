@@ -58,6 +58,13 @@ jobs:
           cd release-assets
           sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
 
+      - name: Delete existing release if re-tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release delete "$TAG" --yes || true
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
