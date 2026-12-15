@@ -1291,6 +1291,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.window().on_close_requested(move || {
         let _ = fs::remove_file(LAUNCHER_CTL_SOCKET);
+        let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
 
