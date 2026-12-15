@@ -1,16 +1,19 @@
-name: Release Linux Bundle
+name: Release Linux Bundle (Disabled)
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Existing draft tag name (e.g., v1.0.0)'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build & Publish Linux x86_64 Bundle
+  build-draft:
+    name: Build & Attach to Draft Release
     runs-on: ubuntu-24.04
 
     steps:
@@ -45,7 +48,7 @@ jobs:
 
       - name: Package versioned release archive
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag_name }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-linux-x86_64"
           mkdir -p "release-assets/${PKG_NAME}/ui"
@@ -58,19 +61,12 @@ jobs:
           cd release-assets
           sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
 
-      - name: Delete existing release if re-tagging
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          gh release delete "$TAG" --yes || true
-
-      - name: Create GitHub Release
+      - name: Upload to Existing Draft Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          tag_name: ${{ inputs.tag_name }}
+          draft: true
           fail_on_unmatched_files: true
           files: |
             release-assets/*.tar.gz
             release-assets/*.tar.gz.sha256
-
