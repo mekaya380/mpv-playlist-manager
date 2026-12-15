@@ -53,7 +53,7 @@ jobs:
           strip "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
           cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
-          cp -r mpv README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
+          cp -r README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
           cd release-assets
           sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
@@ -66,5 +66,4 @@ jobs:
           files: |
             release-assets/*.tar.gz
             release-assets/*.tar.gz.sha256
-            mpv/mpv-playlist-manager.lua
-            mpv/modernz_v0.3.3_updated.tar.gz
+

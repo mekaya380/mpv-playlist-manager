@@ -7,4 +7,4 @@
 #*.min.js linguist-generated
 
 # Ignore a single specific file
-mpv/ModernZ_v0.3.3_updated/* linguist-vendored
+lua_scripts/ModernZ_v0.3.3_updated/* linguist-vendored
