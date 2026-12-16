@@ -8,6 +8,7 @@ repository = "https://github.com/mekaya380/mpv-playlist-manager"
 
 [dependencies]
 clipboard-rs = { version = "0.3.6", default-features = false, features = ["wayland"] }
+interprocess = "2.4"
 slint = { version = "1.19", default-features = false, features = [
     "std",
     "backend-winit",
