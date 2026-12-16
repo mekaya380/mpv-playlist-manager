@@ -69,8 +69,6 @@ cp mpv/script-opts/modernz.conf ~/.config/mpv/script-opts/
 | `Ctrl+V` | Open Paste URL prompt (when clipboard contains a URL) |
 
 
-## testing one two ..
-
 ## License
 
 MIT
