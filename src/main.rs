@@ -751,11 +751,12 @@ fn load_playlist_and_play(
             return;
         }
         if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
-            let cmd = format!(
-                r#"{{"command": ["loadlist", "{}", "replace"]}}"#,
-                playlist_file.to_string_lossy()
-            );
-            if writeln!(stream, "{}", cmd).is_ok() && stream.flush().is_ok() {
+            let cmd = serde_json::json!({
+                "command": ["loadlist", playlist_file.to_string_lossy(), "replace"]
+            });
+            let json = serde_json::to_string(&cmd).unwrap();
+
+            if writeln!(stream, "{json}").is_ok() && stream.flush().is_ok() {
                 std::thread::sleep(Duration::from_millis(30));
                 let _ = writeln!(
                     stream,
@@ -826,10 +827,11 @@ fn append_raw_items(
         std::thread::spawn(move || {
             let _ = write_m3u_to_path(&saved_playlist_path(), &full_entries);
             if write_m3u_to_path(Path::new(MPV_APPEND_PLAYLIST), &append_entries).is_ok() {
-                send_mpv_command(&format!(
-                    r#"{{"command": ["loadlist", "{}", "append"]}}"#,
-                    MPV_APPEND_PLAYLIST
-                ));
+                let cmd = serde_json::json!({
+                    "command": ["loadlist", MPV_APPEND_PLAYLIST, "append"]
+                });
+
+                let _ = send_mpv_command_json(cmd);
             }
         });
     }
@@ -1239,6 +1241,17 @@ fn attach_mpv_observer(
     });
     timer
 }
+
+fn send_mpv_command_json(command: serde_json::Value) -> bool {
+    if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
+        let Ok(json) = serde_json::to_string(&command) else {
+            return false;
+        };
+        return writeln!(stream, "{json}").is_ok() && stream.flush().is_ok();
+    }
+    false
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
@@ -1783,32 +1796,19 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.on_seek_percent(|pct| {
         std::thread::spawn(move || {
-            send_mpv_command(&format!(
-                //r#"{{"command": ["seek", {:.2}, "absolute-percent"]}}"#,
-                r#"{{"command": ["seek", {:.2}, "absolute-percent+exact"]}}"#,
-                pct
-            ));
+            send_mpv_command_json(serde_json::json!({
+                "command": ["seek", pct, "absolute-percent+exact"]
+            }));
         });
     });
     ui.on_seek_relative(|seconds, exact| {
         let mode = if exact { "relative+exact" } else { "relative" };
         std::thread::spawn(move || {
-            send_mpv_command(&format!(
-                r#"{{"command": ["seek", {}, "{}"]}}"#,
-                seconds, mode
-            ));
+            send_mpv_command_json(serde_json::json!({
+                "command": ["seek", seconds, mode]
+            }));
         });
     });
-
-    // ui.on_seek_relative(|seconds| {
-    //     std::thread::spawn(move || {
-    //         send_mpv_command(&format!(
-    //             //r#"{{"command": ["seek", {}, "relative"]}}"#,
-    //             r#"{{"command": ["seek", {}, "relative+exact"]}}"#,
-    //             seconds
-    //         ));
-    //     });
-    // });
 
     // Previous video
     let ui_weak = ui.as_weak();
