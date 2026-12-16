@@ -7,6 +7,7 @@ description = "A GUI playlist manager for mpv built with Rust and Slint"
 repository = "https://github.com/mekaya380/mpv-playlist-manager"
 
 [dependencies]
+clipboard-rs = { version = "0.3.6", default-features = false, features = ["wayland"] }
 slint = { version = "1.19", default-features = false, features = [
     "std",
     "backend-winit",

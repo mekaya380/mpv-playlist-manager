@@ -1,3 +1,4 @@
+use clipboard_rs::{Clipboard, ClipboardContext};
 use i_slint_backend_winit::WinitWindowAccessor;
 use serde::Deserialize;
 use serde_json::Value;
@@ -322,6 +323,23 @@ fn is_playlist_ext(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_lowercase().as_str(), "m3u" | "m3u8"))
+}
+
+fn read_clipboard_entries() -> Vec<String> {
+    let Ok(clipboard) = ClipboardContext::new() else {
+        return Vec::new();
+    };
+
+    let mut entries = clipboard.get_files().unwrap_or_default();
+    if let Ok(text) = clipboard.get_text() {
+        entries.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    entries
 }
 
 fn file_display_title(path: &Path) -> String {
@@ -2241,18 +2259,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let all_paste = all_items.clone();
     let vis_paste = is_visible.clone();
     ui.on_paste_clipboard(move || {
-        let output = Command::new("sh")
-            .args([
-                "-c",
-                "wl-paste --no-newline 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null",
-            ])
-            .output();
-        let Ok(out) = output else { return };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let paths: Vec<PathBuf> = text
-            .lines()
-            .map(|l| l.trim())
-            .filter(|l| !l.is_empty())
+        let paths: Vec<PathBuf> = read_clipboard_entries()
+            .into_iter()
             .map(|l| {
                 if let Some(stripped) = l.strip_prefix("file://") {
                     PathBuf::from(stripped)
@@ -2284,20 +2292,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui_weak_clip_check = ui.as_weak();
     ui.on_check_clipboard_url(move || {
-        let Some(ui) = ui_weak_clip_check.upgrade() else { return };
-        let has_url = Command::new("sh")
-            .args([
-                "-c",
-                "wl-paste --no-newline 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null",
-            ])
-            .output()
-            .map(|out| {
-                String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                    let t = line.trim();
-                    t.starts_with("http://") || t.starts_with("https://")
-                })
-            })
-            .unwrap_or(false);
+        let Some(ui) = ui_weak_clip_check.upgrade() else {
+            return;
+        };
+        let has_url = read_clipboard_entries()
+            .iter()
+            .any(|entry| entry.starts_with("http://") || entry.starts_with("https://"));
         ui.set_has_clipboard_url(has_url);
     });
 
