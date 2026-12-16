@@ -2474,10 +2474,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_entry_to_path, normalize_mpv_path};
+    use super::clipboard_entry_to_path;
+    #[cfg(not(windows))]
+    use super::normalize_mpv_path;
     use std::path::PathBuf;
 
     #[test]
+    #[cfg(not(windows))]
     fn clipboard_file_url_decodes_escaped_path() {
         assert_eq!(
             clipboard_entry_to_path("file:///tmp/Track%20One.mkv".to_owned()),
@@ -2486,6 +2489,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn mpv_file_url_normalization_decodes_escaped_path() {
         assert_eq!(
             normalize_mpv_path("file:///tmp/Track%20One.mkv"),
