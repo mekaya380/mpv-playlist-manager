@@ -4,7 +4,8 @@ local AUTO_OPEN = true
 
 local IS_WINDOWS = mp.get_property("platform") == "windows"
 local PATH_SEP = IS_WINDOWS and "\\" or "/"
-local TEMP_DIR = os.getenv("TEMP") or os.getenv("TMP") or "/tmp"
+local TEMP_DIR = os.getenv("TEMP") or os.getenv("TMP")
+    or (IS_WINDOWS and (os.getenv("LOCALAPPDATA") or ".") or "/tmp")
 local SOCKET_PATH = IS_WINDOWS and [[\\.\pipe\mpv-launcher]] or "/tmp/mpv-launcher.sock"
 local CTL_SOCKET = IS_WINDOWS and [[\\.\pipe\mpv-playlist-manager-ctl]] or "/tmp/mpv-playlist-manager-ctl.sock"
 local LOCK_FILE = TEMP_DIR .. PATH_SEP .. "mpv-open.lock"
@@ -77,8 +78,9 @@ local PYTHON_IPC = [[
             )
             if handle != INVALID_HANDLE:
                 return WindowsPipe(handle)
+            error_code = ctypes.get_last_error()
             if time.monotonic() >= deadline:
-                raise ctypes.WinError()
+                raise ctypes.WinError(error_code)
             time.sleep(0.01)
 
     def ipc_send(path, data, timeout=0.2):
@@ -159,9 +161,11 @@ mp.add_hook("on_load", 50, function()
 			except Exception:
 				pass
 
-			if os.name == "nt":
-				subprocess.run(["taskkill", "/F", "/IM", os.path.basename(bin_path)], stderr=subprocess.DEVNULL)
-			else:
+			try:
+				ipc_send(ctl, b"quit\n")
+			except Exception:
+				pass
+			if os.name != "nt":
 				subprocess.run(["pkill", "-9", "-f", bin_path], stderr=subprocess.DEVNULL)
 			for p in (() if os.name == "nt" else (sock, ctl)):
 				try:

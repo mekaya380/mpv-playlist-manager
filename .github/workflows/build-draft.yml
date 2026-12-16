@@ -1,23 +1,23 @@
-name: Build Draft Linux Bundle
-#run-name: ${{ github.event.head_commit.message }} (${{ inputs.tag_name }})
+name: Build Draft Linux and Windows Bundles
 run-name: Build ${{ inputs.tag_name }} (${{ github.ref_name }})
 
-
-
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Existing draft tag name (e.g., v1.0.0)'
+        description: Existing draft release tag to attach the bundles to
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-draft:
-    name: Build & Attach to Draft Release
+  build-linux:
+    name: Build Linux bundle
     runs-on: ubuntu-24.04
 
     steps:
@@ -45,27 +45,98 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ubuntu-24-04-v2
+          key: ubuntu-24-04-v3
+
+      - name: Run tests
+        run: cargo test --locked
 
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package versioned release archive
+      - name: Package Linux archive
         env:
-          TAG: ${{ inputs.tag_name }}
+          TAG: ${{ inputs.tag_name || github.sha }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-linux-x86_64"
-          mkdir -p "release-assets/${PKG_NAME}/ui"
+          mkdir -p "release-assets/${PKG_NAME}/ui" "release-assets/${PKG_NAME}/lua_scripts"
           cp target/release/mpv-playlist-manager "release-assets/${PKG_NAME}/mpv-playlist-manager"
           strip "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
           cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
-          cp -r README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
+          cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
+          cp README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
           cd release-assets
           sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
 
-      - name: Upload to Existing Draft Release
+      - name: Upload Linux bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bundle
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows bundle
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-latest-v1
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows archive
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag_name || github.sha }}
+        run: |
+          $pkg = "mpv-playlist-manager-$env:TAG-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "release-assets/$pkg/ui", "release-assets/$pkg/lua_scripts" | Out-Null
+          Copy-Item "target/release/mpv-playlist-manager.exe" "release-assets/$pkg/"
+          Copy-Item "ui/mpv-playlist-manager.*" "release-assets/$pkg/ui/"
+          Copy-Item "lua_scripts/mpv-playlist-manager.lua" "release-assets/$pkg/lua_scripts/"
+          Copy-Item "README.md" "release-assets/$pkg/"
+          Compress-Archive -Path "release-assets/$pkg/*" -DestinationPath "release-assets/$pkg.zip"
+          $hash = (Get-FileHash "release-assets/$pkg.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $pkg.zip" | Set-Content -Encoding ascii "release-assets/$pkg.zip.sha256"
+
+      - name: Upload Windows bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: release-assets/*
+          if-no-files-found: error
+
+  attach-to-draft-release:
+    name: Attach bundles to existing draft release
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*-bundle"
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload bundles to existing draft release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name }}
@@ -74,3 +145,5 @@ jobs:
           files: |
             release-assets/*.tar.gz
             release-assets/*.tar.gz.sha256
+            release-assets/*.zip
+            release-assets/*.zip.sha256

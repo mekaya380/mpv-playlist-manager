@@ -4,7 +4,7 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 
 ## Features
 
-- **Live `mpv` IPC Sync:** Connects directly to `mpv`'s JSON IPC socket (`/tmp/mpvsocket`) to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
+- **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
 - **Unified Mouse & Keyboard Navigation:**
   - Single-click, `Ctrl`+click, `Shift`+click, or use `Up` / `Down` / `PageUp` / `PageDown` to select items with a unified `#FF8232` accent highlight.
   - Double-click or press `Enter` to play the selected track (duplicate-safe for repeated local files and stream URLs).
@@ -21,11 +21,13 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 
 ## Requirements
 
-- **Linux** (Wayland or X11)
-- **[`mpv`](https://mpv.io)** configured with IPC enabled (`input-ipc-server=/tmp/mpvsocket` in `mpv.conf`)
-- **Rust toolchain** (`cargo` / `rustc`) and system GUI dependencies required by Slint (`winit` / `fontconfig` / `libxkbcommon`)
+- **Linux** (Wayland or X11), or **Windows 10/11**
+- **[`mpv`](https://mpv.io)** and Python 3 on `PATH` when using the Lua integration
+- **Rust toolchain** (`cargo` / `rustc`) to build from source
 
 ## Build & Install
+
+### Linux
 
 ```bash
 git clone https://github.com/mekaya380/mpv-playlist-manager.git
@@ -34,6 +36,18 @@ cargo build --release
 sudo install -m 755 target/release/mpv-playlist-manager /usr/local/bin/mpv-playlist-manager
 ```
 
+### Windows
+
+Install [mpv](https://mpv.io/installation/) and Python 3, then build from PowerShell:
+
+```powershell
+git clone https://github.com/mekaya380/mpv-playlist-manager.git
+cd mpv-playlist-manager
+cargo build --release
+```
+
+The executable is `target\release\mpv-playlist-manager.exe`. Add its containing directory to `PATH`, or set the user environment variable `MPV_PLAYLIST_MANAGER_BIN` to the executable's full path. The Lua integration uses Windows named pipes for mpv and manager IPC.
+
 ## `mpv` Scripts Setup
 
 ### Required: `mpv-playlist-manager.lua`
@@ -41,17 +55,30 @@ sudo install -m 755 target/release/mpv-playlist-manager /usr/local/bin/mpv-playl
 
 ```bash
 mkdir -p ~/.config/mpv/scripts
-cp mpv/scripts/mpv-playlist-manager.lua ~/.config/mpv/scripts/
+cp lua_scripts/mpv-playlist-manager.lua ~/.config/mpv/scripts/
 ```
+
+On Windows, copy the script into mpv's scripts directory from PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:APPDATA\mpv\scripts" | Out-Null
+Copy-Item lua_scripts\mpv-playlist-manager.lua "$env:APPDATA\mpv\scripts\"
+```
+
+Make sure Python 3 and the manager executable are available to mpv via `PATH` or `MPV_PLAYLIST_MANAGER_BIN`.
 
 ### Optional: ModernZ OSC (`modernz.lua` & `modernz.conf`)
 If you want the matching ModernZ on-screen controller layout and custom button integration, copy the optional ModernZ files as well:
 
 ```bash
 mkdir -p ~/.config/mpv/scripts ~/.config/mpv/script-opts
-cp mpv/scripts/modernz.lua ~/.config/mpv/scripts/
-cp mpv/script-opts/modernz.conf ~/.config/mpv/script-opts/
+cp lua_scripts/ModernZ_v0.3.3_updated/modernz.lua ~/.config/mpv/scripts/
+cp lua_scripts/ModernZ_v0.3.3_updated/modernz.conf ~/.config/mpv/script-opts/
 ```
+
+## Windows and Linux release builds
+
+Pull requests targeting `main` automatically run Linux and Windows tests and builds. After this workflow is merged to the default branch, it can also be started from the Actions tab: select **Build Draft Linux and Windows Bundles**, provide the tag of an existing draft release, and it will attach both platform archives and SHA-256 checksums to that draft.
 
 
 ## Keyboard Shortcuts

@@ -5,6 +5,9 @@ use interprocess::{
     TryClone,
 };
 mod ipc;
+#[cfg(not(target_os = "linux"))]
+use directories::ProjectDirs;
+use directories::UserDirs;
 use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -35,9 +38,6 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "ogg", "opus", "m4a", "wav", "aac", "wma", "alac", "aiff", "ape", "mka",
 ];
 
-// const MPV_PLAYLIST: &str = "/tmp/mpv-launcher.m3u";
-const MPV_APPEND_PLAYLIST: &str = "/tmp/mpv-launcher-append.m3u";
-
 #[derive(Deserialize)]
 struct MpvPlaylistEntry {
     filename: Option<String>,
@@ -46,11 +46,22 @@ struct MpvPlaylistEntry {
 }
 
 fn config_dir_path() -> Option<PathBuf> {
-    let base = env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|_| env::var("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok()?;
-    Some(base.join("mpv-playlist-manager"))
+    #[cfg(target_os = "linux")]
+    {
+        let base = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join(".config"))
+            })?;
+        Some(base.join("mpv-playlist-manager"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        ProjectDirs::from("io", "mpv", "mpv-playlist-manager")
+            .map(|dirs| dirs.config_dir().to_path_buf())
+    }
 }
 
 fn config_file_path(name: &str) -> Option<PathBuf> {
@@ -64,7 +75,52 @@ fn saved_playlist_path() -> PathBuf {
         }
         return path;
     }
-    PathBuf::from("/tmp/mpv-launcher.m3u")
+    env::temp_dir().join("mpv-playlist-manager-last-playlist.m3u")
+}
+
+fn mpv_append_playlist_path() -> PathBuf {
+    env::temp_dir().join("mpv-playlist-manager-append.m3u")
+}
+
+fn default_video_dir() -> PathBuf {
+    UserDirs::new()
+        .and_then(|dirs| dirs.video_dir().map(Path::to_path_buf))
+        .or_else(|| {
+            env::var_os("USERPROFILE")
+                .or_else(|| env::var_os("HOME"))
+                .map(PathBuf::from)
+                .map(|home| home.join("Videos"))
+        })
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| env::temp_dir()))
+}
+
+fn normalize_mpv_path(path: &str) -> String {
+    let path = url::Url::parse(path)
+        .ok()
+        .filter(|url| url.scheme() == "file")
+        .and_then(|url| url.to_file_path().ok())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.strip_prefix("file://").unwrap_or(path).to_owned());
+
+    #[cfg(windows)]
+    {
+        path.replace('\\', "/").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
+fn clipboard_entry_to_path(entry: String) -> PathBuf {
+    if let Ok(url) = url::Url::parse(&entry) {
+        if url.scheme() == "file" {
+            if let Ok(path) = url.to_file_path() {
+                return path;
+            }
+        }
+    }
+    PathBuf::from(entry)
 }
 
 fn font_size_path() -> std::path::PathBuf {
@@ -151,14 +207,17 @@ fn sync_mpv_playlist_in_place(
                     901,
                 ) {
                     if let Some(arr) = resp.get("data").and_then(|d| d.as_array()) {
-                        let norm = |p: &str| p.strip_prefix("file://").unwrap_or(p).to_string();
-                        let desired_norm: Vec<String> =
-                            desired_paths.iter().map(|p| norm(p)).collect();
+                        let desired_norm: Vec<String> = desired_paths
+                            .iter()
+                            .map(|p| normalize_mpv_path(p))
+                            .collect();
 
                         let mut mpv_list: Vec<String> = arr
                             .iter()
                             .filter_map(|item| {
-                                item.get("filename").and_then(|f| f.as_str()).map(norm)
+                                item.get("filename")
+                                    .and_then(|f| f.as_str())
+                                    .map(normalize_mpv_path)
                             })
                             .collect();
 
@@ -896,9 +955,10 @@ fn append_raw_items(
             .collect();
         std::thread::spawn(move || {
             let _ = write_m3u_to_path(&saved_playlist_path(), &full_entries);
-            if write_m3u_to_path(Path::new(MPV_APPEND_PLAYLIST), &append_entries).is_ok() {
+            let append_path = mpv_append_playlist_path();
+            if write_m3u_to_path(&append_path, &append_entries).is_ok() {
                 let cmd = serde_json::json!({
-                    "command": ["loadlist", MPV_APPEND_PLAYLIST, "append"]
+                    "command": ["loadlist", append_path.to_string_lossy(), "append"]
                 })
                 .to_string();
 
@@ -1014,6 +1074,10 @@ fn start_control_socket(
                             vis_clone.store(true, Ordering::SeqCst);
                             show_and_focus_window(&ui);
                         }
+                    });
+                } else if lines.len() == 1 && lines[0] == "quit" {
+                    let _ = slint::invoke_from_event_loop(|| {
+                        let _ = slint::quit_event_loop();
                     });
                 } else if let Some(val) = lines.iter().find_map(|l| l.strip_prefix("shuffle:")) {
                     let enabled = val.trim() == "1" || val.trim().eq_ignore_ascii_case("true");
@@ -1456,10 +1520,7 @@ fn main() -> Result<(), slint::PlatformError> {
         );
         auto_play_first = false;
     } else {
-        let initial_dir = load_last_dir().unwrap_or_else(|| {
-            let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            PathBuf::from(home).join("Videos")
-        });
+        let initial_dir = load_last_dir().unwrap_or_else(default_video_dir);
         ui.set_current_folder(SharedString::from(initial_dir.to_string_lossy().as_ref()));
         let saved_m3u = saved_playlist_path();
         let raw_items = if saved_m3u.is_file() {
@@ -2313,13 +2374,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_paste_clipboard(move || {
         let paths: Vec<PathBuf> = read_clipboard_entries()
             .into_iter()
-            .map(|l| {
-                if let Some(stripped) = l.strip_prefix("file://") {
-                    PathBuf::from(stripped)
-                } else {
-                    PathBuf::from(l)
-                }
-            })
+            .map(clipboard_entry_to_path)
             .filter(|p| {
                 let s = p.to_string_lossy();
                 s.starts_with("http://") || s.starts_with("https://") || p.exists()
@@ -2415,4 +2470,35 @@ fn main() -> Result<(), slint::PlatformError> {
     let _ = &kept_timers;
     ui.show()?;
     slint::run_event_loop_until_quit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clipboard_entry_to_path, normalize_mpv_path};
+    use std::path::PathBuf;
+
+    #[test]
+    fn clipboard_file_url_decodes_escaped_path() {
+        assert_eq!(
+            clipboard_entry_to_path("file:///tmp/Track%20One.mkv".to_owned()),
+            PathBuf::from("/tmp/Track One.mkv")
+        );
+    }
+
+    #[test]
+    fn mpv_file_url_normalization_decodes_escaped_path() {
+        assert_eq!(
+            normalize_mpv_path("file:///tmp/Track%20One.mkv"),
+            "/tmp/Track One.mkv"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_file_url_converts_windows_drive_path() {
+        assert_eq!(
+            clipboard_entry_to_path("file:///C:/Users/Test%20Name/video.mkv".to_owned()),
+            PathBuf::from(r"C:\Users\Test Name\video.mkv")
+        );
+    }
 }
