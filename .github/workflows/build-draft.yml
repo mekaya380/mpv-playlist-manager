@@ -1,6 +1,6 @@
 name: Build Draft Linux Bundle
-run-name: ${{ github.event.head_commit.message }} (${{ inputs.tag_name }})
-# run-name: Build ${{ inputs.tag_name }} (${{ github.ref_name }})
+#run-name: ${{ github.event.head_commit.message }} (${{ inputs.tag_name }})
+run-name: Build ${{ inputs.tag_name }} (${{ github.ref_name }})
 
 
 
