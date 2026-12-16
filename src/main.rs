@@ -1,4 +1,13 @@
+use clipboard_rs::{Clipboard, ClipboardContext};
 use i_slint_backend_winit::WinitWindowAccessor;
+use interprocess::{
+    local_socket::traits::{ListenerExt as _, Stream as _},
+    TryClone,
+};
+mod ipc;
+#[cfg(not(target_os = "linux"))]
+use directories::ProjectDirs;
+use directories::UserDirs;
 use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -6,7 +15,6 @@ use std::cell::RefCell;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -30,11 +38,6 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "ogg", "opus", "m4a", "wav", "aac", "wma", "alac", "aiff", "ape", "mka",
 ];
 
-const MPV_SOCKET: &str = "/tmp/mpv-launcher.sock";
-// const MPV_PLAYLIST: &str = "/tmp/mpv-launcher.m3u";
-const MPV_APPEND_PLAYLIST: &str = "/tmp/mpv-launcher-append.m3u";
-const LAUNCHER_CTL_SOCKET: &str = "/tmp/mpv-playlist-manager-ctl.sock";
-
 #[derive(Deserialize)]
 struct MpvPlaylistEntry {
     filename: Option<String>,
@@ -43,11 +46,22 @@ struct MpvPlaylistEntry {
 }
 
 fn config_dir_path() -> Option<PathBuf> {
-    let base = env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|_| env::var("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok()?;
-    Some(base.join("mpv-playlist-manager"))
+    #[cfg(target_os = "linux")]
+    {
+        let base = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join(".config"))
+            })?;
+        Some(base.join("mpv-playlist-manager"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        ProjectDirs::from("io", "mpv", "mpv-playlist-manager")
+            .map(|dirs| dirs.config_dir().to_path_buf())
+    }
 }
 
 fn config_file_path(name: &str) -> Option<PathBuf> {
@@ -61,7 +75,52 @@ fn saved_playlist_path() -> PathBuf {
         }
         return path;
     }
-    PathBuf::from("/tmp/mpv-launcher.m3u")
+    env::temp_dir().join("mpv-playlist-manager-last-playlist.m3u")
+}
+
+fn mpv_append_playlist_path() -> PathBuf {
+    env::temp_dir().join("mpv-playlist-manager-append.m3u")
+}
+
+fn default_video_dir() -> PathBuf {
+    UserDirs::new()
+        .and_then(|dirs| dirs.video_dir().map(Path::to_path_buf))
+        .or_else(|| {
+            env::var_os("USERPROFILE")
+                .or_else(|| env::var_os("HOME"))
+                .map(PathBuf::from)
+                .map(|home| home.join("Videos"))
+        })
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| env::temp_dir()))
+}
+
+fn normalize_mpv_path(path: &str) -> String {
+    let path = url::Url::parse(path)
+        .ok()
+        .filter(|url| url.scheme() == "file")
+        .and_then(|url| url.to_file_path().ok())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.strip_prefix("file://").unwrap_or(path).to_owned());
+
+    #[cfg(windows)]
+    {
+        path.replace('\\', "/").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
+fn clipboard_entry_to_path(entry: String) -> PathBuf {
+    if let Ok(url) = url::Url::parse(&entry) {
+        if url.scheme() == "file" {
+            if let Ok(path) = url.to_file_path() {
+                return path;
+            }
+        }
+    }
+    PathBuf::from(entry)
 }
 
 fn font_size_path() -> std::path::PathBuf {
@@ -108,11 +167,9 @@ fn sync_mpv_playlist_in_place(
         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
 
     std::thread::spawn(move || {
-        if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
-
-            let send_and_wait = |stream: &mut UnixStream,
-                                 reader: &mut BufReader<UnixStream>,
+        if let Ok(mut stream) = ipc::connect_mpv() {
+            let send_and_wait = |stream: &mut ipc::IpcStream,
+                                 reader: &mut BufReader<ipc::IpcStream>,
                                  cmd_json: &str,
                                  req_id: i64|
              -> Option<serde_json::Value> {
@@ -122,9 +179,12 @@ fn sync_mpv_playlist_in_place(
                 let mut line = String::new();
                 for _ in 0..30 {
                     line.clear();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    let Some(response) =
+                        read_line_with_timeout(reader, Duration::from_millis(500)).ok()?
+                    else {
                         break;
-                    }
+                    };
+                    line = response;
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
                         if val.get("request_id").and_then(|id| id.as_i64()) == Some(req_id) {
                             return Some(val);
@@ -135,6 +195,9 @@ fn sync_mpv_playlist_in_place(
             };
 
             if let Ok(read_stream) = stream.try_clone() {
+                if read_stream.set_nonblocking(true).is_err() {
+                    return;
+                }
                 let mut reader = BufReader::new(read_stream);
 
                 if let Some(resp) = send_and_wait(
@@ -144,14 +207,17 @@ fn sync_mpv_playlist_in_place(
                     901,
                 ) {
                     if let Some(arr) = resp.get("data").and_then(|d| d.as_array()) {
-                        let norm = |p: &str| p.strip_prefix("file://").unwrap_or(p).to_string();
-                        let desired_norm: Vec<String> =
-                            desired_paths.iter().map(|p| norm(p)).collect();
+                        let desired_norm: Vec<String> = desired_paths
+                            .iter()
+                            .map(|p| normalize_mpv_path(p))
+                            .collect();
 
                         let mut mpv_list: Vec<String> = arr
                             .iter()
                             .filter_map(|item| {
-                                item.get("filename").and_then(|f| f.as_str()).map(norm)
+                                item.get("filename")
+                                    .and_then(|f| f.as_str())
+                                    .map(normalize_mpv_path)
                             })
                             .collect();
 
@@ -322,6 +388,68 @@ fn is_playlist_ext(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_lowercase().as_str(), "m3u" | "m3u8"))
+}
+
+fn read_line_with_timeout<R: BufRead>(
+    reader: &mut R,
+    timeout: Duration,
+) -> std::io::Result<Option<String>> {
+    let deadline = Instant::now() + timeout;
+    let mut bytes = Vec::new();
+    loop {
+        match reader.fill_buf() {
+            Ok([]) => {
+                if bytes.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            Ok(buffer) => {
+                let count = buffer
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map_or(buffer.len(), |position| position + 1);
+                bytes.extend_from_slice(&buffer[..count]);
+                reader.consume(count);
+                if bytes.last() == Some(&b'\n') {
+                    break;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "IPC response timed out",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn read_clipboard_entries() -> Vec<String> {
+    let Ok(clipboard) = ClipboardContext::new() else {
+        return Vec::new();
+    };
+
+    let mut entries = clipboard.get_files().unwrap_or_default();
+    if let Ok(text) = clipboard.get_text() {
+        entries.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    entries
 }
 
 fn file_display_title(path: &Path) -> String {
@@ -576,18 +704,19 @@ fn parse_mpv_playlist_json(line: &str) -> Option<(Vec<RawEntry>, i32)> {
     (!items.is_empty()).then_some((items, current_idx))
 }
 fn fetch_playlist_from_mpv() -> Option<(Vec<RawEntry>, i32)> {
-    let mut stream = UnixStream::connect(MPV_SOCKET).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .ok()?;
+    let mut stream = ipc::connect_mpv().ok()?;
     writeln!(
         stream,
         r#"{{"command": ["get_property", "playlist"], "request_id": 77}}"#
     )
     .ok()?;
     stream.flush().ok()?;
-    let reader = BufReader::new(stream);
-    for line in reader.lines().map_while(Result::ok) {
+    stream.set_nonblocking(true).ok()?;
+    let mut reader = BufReader::new(stream);
+    while let Some(line) = read_line_with_timeout(&mut reader, Duration::from_millis(500))
+        .ok()
+        .flatten()
+    {
         if line.contains(r#""request_id":77"#) || line.contains(r#""data":["#) {
             if let Some(parsed) = parse_mpv_playlist_json(&line) {
                 return Some(parsed);
@@ -661,7 +790,7 @@ fn visible_to_full_indices(all_items: &[MediaItem], query: &str) -> Vec<usize> {
 }
 
 fn send_mpv_command(json_cmd: &str) -> bool {
-    if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
+    if let Ok(mut stream) = ipc::connect_mpv() {
         return writeln!(stream, "{}", json_cmd).is_ok() && stream.flush().is_ok();
     }
     false
@@ -683,9 +812,9 @@ fn set_ignore_window(ignore_until: &SharedIgnoreUntil, ms: u64) {
     }
 }
 fn spawn_mpv_with_playlist(start_idx: i32) {
-    let _ = fs::remove_file(MPV_SOCKET);
+    let _ = ipc::remove_mpv_endpoint();
     let _ = Command::new("mpv")
-        .arg(format!("--input-ipc-server={}", MPV_SOCKET))
+        .arg(format!("--input-ipc-server={}", ipc::mpv_endpoint()))
         .arg("--force-window=yes")
         .arg("--idle=yes")
         .arg(format!("--playlist-start={}", start_idx))
@@ -750,7 +879,7 @@ fn load_playlist_and_play(
         if write_m3u_to_path(&playlist_file, &entries).is_err() {
             return;
         }
-        if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
+        if let Ok(mut stream) = ipc::connect_mpv() {
             let cmd = serde_json::json!({
                 "command": ["loadlist", playlist_file.to_string_lossy(), "replace"]
             })
@@ -826,9 +955,10 @@ fn append_raw_items(
             .collect();
         std::thread::spawn(move || {
             let _ = write_m3u_to_path(&saved_playlist_path(), &full_entries);
-            if write_m3u_to_path(Path::new(MPV_APPEND_PLAYLIST), &append_entries).is_ok() {
+            let append_path = mpv_append_playlist_path();
+            if write_m3u_to_path(&append_path, &append_entries).is_ok() {
                 let cmd = serde_json::json!({
-                    "command": ["loadlist", MPV_APPEND_PLAYLIST, "append"]
+                    "command": ["loadlist", append_path.to_string_lossy(), "append"]
                 })
                 .to_string();
 
@@ -882,7 +1012,7 @@ fn start_control_socket(
     all_items: SharedItems,
     is_visible: SharedFlag,
 ) -> slint::Timer {
-    let _ = fs::remove_file(LAUNCHER_CTL_SOCKET);
+    let _ = ipc::remove_control_endpoint();
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
@@ -911,7 +1041,7 @@ fn start_control_socket(
             }
         },
     );
-    if let Ok(listener) = UnixListener::bind(LAUNCHER_CTL_SOCKET) {
+    if let Ok(listener) = ipc::bind_control_listener() {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let reader = BufReader::new(stream);
@@ -944,6 +1074,10 @@ fn start_control_socket(
                             vis_clone.store(true, Ordering::SeqCst);
                             show_and_focus_window(&ui);
                         }
+                    });
+                } else if lines.len() == 1 && lines[0] == "quit" {
+                    let _ = slint::invoke_from_event_loop(|| {
+                        let _ = slint::quit_event_loop();
                     });
                 } else if let Some(val) = lines.iter().find_map(|l| l.strip_prefix("shuffle:")) {
                     let enabled = val.trim() == "1" || val.trim().eq_ignore_ascii_case("true");
@@ -1101,7 +1235,7 @@ fn attach_mpv_observer(
     );
     std::thread::spawn(move || {
         for _ in 0..40 {
-            if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
+            if let Ok(mut stream) = ipc::connect_mpv() {
                 let props = [
                     (1, "playlist-pos"),
                     (2, "pause"),
@@ -1225,7 +1359,7 @@ fn attach_mpv_observer(
                         }
                     }
                 }
-                let _ = fs::remove_file(LAUNCHER_CTL_SOCKET);
+                let _ = ipc::remove_control_endpoint();
                 let ui_clone = ui_weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_clone.upgrade() {
@@ -1294,7 +1428,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // let vis_close = is_visible.clone();
 
     ui.window().on_close_requested(move || {
-        let _ = fs::remove_file(LAUNCHER_CTL_SOCKET);
+        let _ = ipc::remove_control_endpoint();
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
@@ -1309,7 +1443,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let cli_args: Vec<String> = env::args().skip(1).collect();
     let launched_from_mpv = cli_args.iter().any(|a| a == "--from-mpv");
-    if let Ok(mut stream) = UnixStream::connect(LAUNCHER_CTL_SOCKET) {
+    if let Ok(mut stream) = ipc::connect_control() {
         if launched_from_mpv {
             return Ok(());
         }
@@ -1386,10 +1520,7 @@ fn main() -> Result<(), slint::PlatformError> {
         );
         auto_play_first = false;
     } else {
-        let initial_dir = load_last_dir().unwrap_or_else(|| {
-            let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            PathBuf::from(home).join("Videos")
-        });
+        let initial_dir = load_last_dir().unwrap_or_else(default_video_dir);
         ui.set_current_folder(SharedString::from(initial_dir.to_string_lossy().as_ref()));
         let saved_m3u = saved_playlist_path();
         let raw_items = if saved_m3u.is_file() {
@@ -2241,25 +2372,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let all_paste = all_items.clone();
     let vis_paste = is_visible.clone();
     ui.on_paste_clipboard(move || {
-        let output = Command::new("sh")
-            .args([
-                "-c",
-                "wl-paste --no-newline 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null",
-            ])
-            .output();
-        let Ok(out) = output else { return };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let paths: Vec<PathBuf> = text
-            .lines()
-            .map(|l| l.trim())
-            .filter(|l| !l.is_empty())
-            .map(|l| {
-                if let Some(stripped) = l.strip_prefix("file://") {
-                    PathBuf::from(stripped)
-                } else {
-                    PathBuf::from(l)
-                }
-            })
+        let paths: Vec<PathBuf> = read_clipboard_entries()
+            .into_iter()
+            .map(clipboard_entry_to_path)
             .filter(|p| {
                 let s = p.to_string_lossy();
                 s.starts_with("http://") || s.starts_with("https://") || p.exists()
@@ -2284,20 +2399,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui_weak_clip_check = ui.as_weak();
     ui.on_check_clipboard_url(move || {
-        let Some(ui) = ui_weak_clip_check.upgrade() else { return };
-        let has_url = Command::new("sh")
-            .args([
-                "-c",
-                "wl-paste --no-newline 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null",
-            ])
-            .output()
-            .map(|out| {
-                String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                    let t = line.trim();
-                    t.starts_with("http://") || t.starts_with("https://")
-                })
-            })
-            .unwrap_or(false);
+        let Some(ui) = ui_weak_clip_check.upgrade() else {
+            return;
+        };
+        let has_url = read_clipboard_entries()
+            .iter()
+            .any(|entry| entry.starts_with("http://") || entry.starts_with("https://"));
         ui.set_has_clipboard_url(has_url);
     });
 
@@ -2363,4 +2470,39 @@ fn main() -> Result<(), slint::PlatformError> {
     let _ = &kept_timers;
     ui.show()?;
     slint::run_event_loop_until_quit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clipboard_entry_to_path;
+    #[cfg(not(windows))]
+    use super::normalize_mpv_path;
+    use std::path::PathBuf;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn clipboard_file_url_decodes_escaped_path() {
+        assert_eq!(
+            clipboard_entry_to_path("file:///tmp/Track%20One.mkv".to_owned()),
+            PathBuf::from("/tmp/Track One.mkv")
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn mpv_file_url_normalization_decodes_escaped_path() {
+        assert_eq!(
+            normalize_mpv_path("file:///tmp/Track%20One.mkv"),
+            "/tmp/Track One.mkv"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_file_url_converts_windows_drive_path() {
+        assert_eq!(
+            clipboard_entry_to_path("file:///C:/Users/Test%20Name/video.mkv".to_owned()),
+            PathBuf::from(r"C:\Users\Test Name\video.mkv")
+        );
+    }
 }

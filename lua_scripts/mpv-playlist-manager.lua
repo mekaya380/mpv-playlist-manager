@@ -2,10 +2,105 @@
 local AUTO_OPEN = true
 
 
-local SOCKET_PATH = "/tmp/mpv-launcher.sock"
-local CTL_SOCKET = "/tmp/mpv-playlist-manager-ctl.sock"
-local LOCK_FILE = "/tmp/mpv-open.lock"
-local PLAYLIST_MANAGER_BIN = "/usr/local/bin/mpv-playlist-manager"
+local IS_WINDOWS = mp.get_property("platform") == "windows"
+local PATH_SEP = IS_WINDOWS and "\\" or "/"
+local TEMP_DIR = os.getenv("TEMP") or os.getenv("TMP")
+    or (IS_WINDOWS and (os.getenv("LOCALAPPDATA") or ".") or "/tmp")
+local SOCKET_PATH = IS_WINDOWS and [[\\.\pipe\mpv-launcher]] or "/tmp/mpv-launcher.sock"
+local CTL_SOCKET = IS_WINDOWS and [[\\.\pipe\mpv-playlist-manager-ctl]] or "/tmp/mpv-playlist-manager-ctl.sock"
+local LOCK_FILE = TEMP_DIR .. PATH_SEP .. "mpv-open.lock"
+local PLAYLIST_MANAGER_BIN = os.getenv("MPV_PLAYLIST_MANAGER_BIN")
+    or (IS_WINDOWS and "mpv-playlist-manager.exe" or "mpv-playlist-manager")
+local PYTHON_BIN = IS_WINDOWS and "python" or "python3"
+
+local PYTHON_WRAPPER =
+    "import sys, textwrap; exec(textwrap.dedent(sys.argv[1])); exec(textwrap.dedent(sys.argv[2]))"
+local PYTHON_IPC = [[
+    import ctypes, os, socket, subprocess, time
+
+    kernel32 = None
+    INVALID_HANDLE = None
+
+    def init_winapi():
+        global kernel32, INVALID_HANDLE
+        if kernel32 is not None:
+            return
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p,
+            ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p,
+        ]
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        kernel32.WriteFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p,
+        ]
+        kernel32.WriteFile.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+        INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+    class WindowsPipe:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def sendall(self, data):
+            remaining = ctypes.create_string_buffer(data)
+            offset = 0
+            while offset < len(data):
+                written = ctypes.c_ulong()
+                ok = kernel32.WriteFile(
+                    self.handle,
+                    ctypes.byref(remaining, offset),
+                    len(data) - offset,
+                    ctypes.byref(written),
+                    None,
+                )
+                if not ok:
+                    raise ctypes.WinError()
+                offset += written.value
+
+        def close(self):
+            kernel32.CloseHandle(self.handle)
+
+    def ipc_connect(path, timeout=0.2):
+        if os.name != "nt":
+            conn = socket.socket(socket.AF_UNIX)
+            conn.settimeout(timeout)
+            conn.connect(path)
+            return conn
+
+        init_winapi()
+        deadline = time.monotonic() + timeout
+        while True:
+            handle = kernel32.CreateFileW(
+                path, 0xC0000000, 0, None, 3, 0, None
+            )
+            if handle != INVALID_HANDLE:
+                return WindowsPipe(handle)
+            error_code = ctypes.get_last_error()
+            if time.monotonic() >= deadline:
+                raise ctypes.WinError(error_code)
+            time.sleep(0.01)
+
+    def ipc_send(path, data, timeout=0.2):
+        conn = ipc_connect(path, timeout)
+        try:
+            conn.sendall(data)
+        finally:
+            conn.close()
+
+    def launch_manager(bin_path):
+        options = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            options["start_new_session"] = True
+        subprocess.Popen([bin_path, "--from-mpv"], **options)
+]]
 
 local IS_FLATPAK = (function()
     local f = io.open("/.flatpak-info", "r")
@@ -39,23 +134,20 @@ mp.add_hook("on_load", 50, function()
     end
 
     local file = mp.get_property("stream-open-filename") or ""
-    if file ~= "" and not file:match("://") and not file:match("^/") then
+    local is_windows_absolute = file:match("^%a:[/\\]") or file:match("^\\\\")
+    if file ~= "" and not file:match("://") and not file:match("^/") and not is_windows_absolute then
         file = utils.join_path(mp.get_property("working-directory") or "", file)
     end
 
     local py_script = [[
-			import json, os, socket, subprocess, sys, time
-			sock, ctl, lock, fpath, bin_path = sys.argv[1:6]
+			import json, os, subprocess, sys, time
+			sock, ctl, lock, fpath, bin_path = sys.argv[3:8]
 			try:
 				if time.time() - os.stat(lock).st_mtime < 0.7:
 					for _ in range(25):
 						try:
-							s = socket.socket(socket.AF_UNIX)
-							s.settimeout(0.2)
-							s.connect(sock)
 							if fpath:
-								s.sendall((json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n").encode())
-							s.close()
+								ipc_send(sock, (json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n").encode())
 							sys.exit(0)
 						except Exception:
 							time.sleep(0.03)
@@ -65,16 +157,17 @@ mp.add_hook("on_load", 50, function()
 
 			open(lock, "w").close()
 			try:
-				s = socket.socket(socket.AF_UNIX)
-				s.settimeout(0.2)
-				s.connect(sock)
-				s.sendall(b'{"command":["quit"]}\n')
-				s.close()
+				ipc_send(sock, b'{"command":["quit"]}\n')
 			except Exception:
 				pass
 
-			subprocess.run(["pkill", "-9", "-f", bin_path], stderr=subprocess.DEVNULL)
-			for p in (sock, ctl):
+			try:
+				ipc_send(ctl, b"quit\n")
+			except Exception:
+				pass
+			if os.name != "nt":
+				subprocess.run(["pkill", "-9", "-f", bin_path], stderr=subprocess.DEVNULL)
+			for p in (() if os.name == "nt" else (sock, ctl)):
 				try:
 					os.remove(p)
 				except FileNotFoundError:
@@ -84,7 +177,7 @@ mp.add_hook("on_load", 50, function()
 
     local res = mp.command_native({
         name = "subprocess",
-        args = host_args("python3", "-c", py_script, SOCKET_PATH, CTL_SOCKET, LOCK_FILE, file, PLAYLIST_MANAGER_BIN),
+        args = host_args(PYTHON_BIN, "-c", PYTHON_WRAPPER, PYTHON_IPC, py_script, SOCKET_PATH, CTL_SOCKET, LOCK_FILE, file, PLAYLIST_MANAGER_BIN),
         capture_stdout = true,
         capture_stderr = true,
         playback_only = false,
@@ -101,10 +194,9 @@ end)
 
 
 local function run_python_host(py_code, arg1)
-    local wrapper = "import sys, textwrap; exec(textwrap.dedent(sys.argv[1]))"
     mp.command_native_async({
         name = "subprocess",
-        args = host_args("python3", "-c", wrapper, py_code, PLAYLIST_MANAGER_BIN, CTL_SOCKET, arg1 or ""),
+        args = host_args(PYTHON_BIN, "-c", PYTHON_WRAPPER, PYTHON_IPC, py_code, PLAYLIST_MANAGER_BIN, CTL_SOCKET, arg1 or ""),
         capture_stdout = true,
         capture_stderr = true,
         playback_only = false,
@@ -131,18 +223,18 @@ if AUTO_OPEN then
         launched = true
         mp.add_timeout(0.15, function()
             run_python_host([[
-				import os, socket, subprocess, sys
-				bin_path, ctl_sock = sys.argv[2], sys.argv[3]
-				if os.path.exists(ctl_sock):
+				import sys
+				bin_path, ctl_sock = sys.argv[3], sys.argv[4]
+				try:
+					conn = ipc_connect(ctl_sock)
+					conn.close()
+					sys.exit(0)
+				except Exception:
 					try:
-						s = socket.socket(socket.AF_UNIX)
-						s.settimeout(0.2)
-						s.connect(ctl_sock)
-						s.close()
-						sys.exit(0)
-					except Exception:
-						pass
-				subprocess.Popen([bin_path, "--from-mpv"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+						launch_manager(bin_path)
+					except Exception as error:
+						print(error, file=sys.stderr)
+						sys.exit(1)
 			]])
         end)
     end)
@@ -151,16 +243,12 @@ end
 -- Manual toggle (via input.conf hotkey or ModernZ button): `script-message toggle-playlist-manager`
 mp.register_script_message("toggle-playlist-manager", function()
     run_python_host([[
-		import socket, subprocess, sys
-		bin_path, ctl_sock = sys.argv[2], sys.argv[3]
+		import sys
+		bin_path, ctl_sock = sys.argv[3], sys.argv[4]
 		try:
-			s = socket.socket(socket.AF_UNIX)
-			s.settimeout(0.2)
-			s.connect(ctl_sock)
-			s.sendall(b"toggle\n")
-			s.close()
+			ipc_send(ctl_sock, b"toggle\n")
 		except Exception:
-			subprocess.Popen([bin_path, "--from-mpv"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+			launch_manager(bin_path)
 	]])
 end)
 
@@ -238,14 +326,10 @@ end
 local function notify_launcher_shuffle(enabled)
     local flag = enabled and "1" or "0"
     run_python_host([[
-		import socket, sys
-		ctl_sock, flag = sys.argv[3], sys.argv[4]
+		import sys
+		ctl_sock, flag = sys.argv[4], sys.argv[5]
 		try:
-			s = socket.socket(socket.AF_UNIX)
-			s.settimeout(0.2)
-			s.connect(ctl_sock)
-			s.sendall(f"shuffle:{flag}\n".encode())
-			s.close()
+			ipc_send(ctl_sock, f"shuffle:{flag}\n".encode())
 		except Exception:
 			pass
 	]], flag)
