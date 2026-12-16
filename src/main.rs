@@ -753,10 +753,10 @@ fn load_playlist_and_play(
         if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
             let cmd = serde_json::json!({
                 "command": ["loadlist", playlist_file.to_string_lossy(), "replace"]
-            });
-            let json = serde_json::to_string(&cmd).unwrap();
+            })
+            .to_string();
 
-            if writeln!(stream, "{json}").is_ok() && stream.flush().is_ok() {
+            if writeln!(stream, "{cmd}").is_ok() && stream.flush().is_ok() {
                 std::thread::sleep(Duration::from_millis(30));
                 let _ = writeln!(
                     stream,
@@ -829,9 +829,10 @@ fn append_raw_items(
             if write_m3u_to_path(Path::new(MPV_APPEND_PLAYLIST), &append_entries).is_ok() {
                 let cmd = serde_json::json!({
                     "command": ["loadlist", MPV_APPEND_PLAYLIST, "append"]
-                });
+                })
+                .to_string();
 
-                let _ = send_mpv_command_json(cmd);
+                send_mpv_command(&cmd);
             }
         });
     }
@@ -1240,16 +1241,6 @@ fn attach_mpv_observer(
         }
     });
     timer
-}
-
-fn send_mpv_command_json(command: serde_json::Value) -> bool {
-    if let Ok(mut stream) = UnixStream::connect(MPV_SOCKET) {
-        let Ok(json) = serde_json::to_string(&command) else {
-            return false;
-        };
-        return writeln!(stream, "{json}").is_ok() && stream.flush().is_ok();
-    }
-    false
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -1795,18 +1786,24 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.on_seek_percent(|pct| {
+        let cmd = serde_json::json!({
+            "command": ["seek", pct, "absolute-percent+exact"]
+        })
+        .to_string();
+
         std::thread::spawn(move || {
-            send_mpv_command_json(serde_json::json!({
-                "command": ["seek", pct, "absolute-percent+exact"]
-            }));
+            send_mpv_command(&cmd);
         });
     });
     ui.on_seek_relative(|seconds, exact| {
         let mode = if exact { "relative+exact" } else { "relative" };
+        let cmd = serde_json::json!({
+            "command": ["seek", seconds, mode]
+        })
+        .to_string();
+
         std::thread::spawn(move || {
-            send_mpv_command_json(serde_json::json!({
-                "command": ["seek", seconds, mode]
-            }));
+            send_mpv_command(&cmd);
         });
     });
 
