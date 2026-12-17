@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use clipboard_rs::{Clipboard, ClipboardContext};
 use i_slint_backend_winit::WinitWindowAccessor;
 use interprocess::{
@@ -703,6 +705,18 @@ fn parse_mpv_playlist_json(line: &str) -> Option<(Vec<RawEntry>, i32)> {
     }
     (!items.is_empty()).then_some((items, current_idx))
 }
+
+fn parse_mpv_playlist_response(
+    line: &str,
+    expected_request_id: i64,
+) -> Option<(Vec<RawEntry>, i32)> {
+    let response: Value = serde_json::from_str(line).ok()?;
+    if response.get("request_id").and_then(Value::as_i64) != Some(expected_request_id) {
+        return None;
+    }
+    parse_mpv_playlist_json(line)
+}
+
 fn fetch_playlist_from_mpv() -> Option<(Vec<RawEntry>, i32)> {
     let mut stream = ipc::connect_mpv().ok()?;
     writeln!(
@@ -717,10 +731,8 @@ fn fetch_playlist_from_mpv() -> Option<(Vec<RawEntry>, i32)> {
         .ok()
         .flatten()
     {
-        if line.contains(r#""request_id":77"#) || line.contains(r#""data":["#) {
-            if let Some(parsed) = parse_mpv_playlist_json(&line) {
-                return Some(parsed);
-            }
+        if let Some(parsed) = parse_mpv_playlist_response(&line, 77) {
+            return Some(parsed);
         }
     }
     None
@@ -1497,14 +1509,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let full_borrow = all_items.borrow();
             apply_filter(&ui, &full_borrow, "", current_active.as_deref(), false);
             drop(full_borrow);
-            observer_started.store(true, Ordering::SeqCst);
-            kept_timers.borrow_mut().push(attach_mpv_observer(
-                ui.as_weak(),
-                all_items.clone(),
-                active_path.clone(),
-                ignore_self_loadlist.clone(),
-            ));
         }
+        observer_started.store(true, Ordering::SeqCst);
+        kept_timers.borrow_mut().push(attach_mpv_observer(
+            ui.as_weak(),
+            all_items.clone(),
+            active_path.clone(),
+            ignore_self_loadlist.clone(),
+        ));
     } else if !cli_args.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(PathBuf::from).collect();
         let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
@@ -2474,9 +2486,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
 #[cfg(test)]
 mod tests {
-    use super::clipboard_entry_to_path;
     #[cfg(not(windows))]
     use super::normalize_mpv_path;
+    use super::{clipboard_entry_to_path, parse_mpv_playlist_response};
     use std::path::PathBuf;
 
     #[test]
@@ -2504,5 +2516,29 @@ mod tests {
             clipboard_entry_to_path("file:///C:/Users/Test%20Name/video.mkv".to_owned()),
             PathBuf::from(r"C:\Users\Test Name\video.mkv")
         );
+    }
+
+    #[test]
+    fn mpv_playlist_response_parses_json_with_whitespace() {
+        let response = r#"{
+            "data": [
+                {
+                    "filename": "C:\\Media\\Track One.mkv",
+                    "title": "Track One",
+                    "current": true
+                }
+            ],
+            "request_id": 77,
+            "error": "success"
+        }"#;
+
+        assert_eq!(
+            parse_mpv_playlist_response(response, 77),
+            Some((
+                vec![("Track One".to_owned(), r"C:\Media\Track One.mkv".to_owned())],
+                0
+            ))
+        );
+        assert_eq!(parse_mpv_playlist_response(response, 78), None);
     }
 }
