@@ -137,22 +137,30 @@ mp.add_hook("on_load", 50, function()
     local py_script = [[
 			import json, os, sys, time
 			sock, lock, fpath = sys.argv[3:6]
-			try:
-				recent_launch = time.time() - os.stat(lock).st_mtime < 0.7
-			except FileNotFoundError:
-				recent_launch = False
-
-			attempts = 25 if recent_launch else 1
 			command = json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n"
-			for _ in range(attempts):
+			while True:
 				try:
-					ipc_send(sock, command.encode(), timeout=0.05)
+					ipc_send(sock, command.encode(), timeout=0.1)
 					sys.exit(0)
 				except Exception:
-					time.sleep(0.03)
+					pass
 
-			open(lock, "w").close()
-			sys.exit(1)
+				try:
+					fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+					os.close(fd)
+					sys.exit(1)
+				except FileExistsError:
+					try:
+						lock_age = time.time() - os.stat(lock).st_mtime
+					except FileNotFoundError:
+						continue
+					if lock_age >= 5:
+						try:
+							os.remove(lock)
+						except FileNotFoundError:
+							pass
+						continue
+					time.sleep(0.03)
 			]]
 
     local res = mp.command_native({
