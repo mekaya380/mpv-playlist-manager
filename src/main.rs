@@ -9,7 +9,8 @@ use interprocess::{
 mod ipc;
 // #[cfg(not(target_os = "linux"))]
 // use directories::ProjectDirs;
-use directories::{BaseDirs, UserDirs};
+use directories::UserDirs;
+// use directories::{BaseDirs, UserDirs};
 use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -61,7 +62,7 @@ fn config_dir_path() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        BaseDirs::new().map(|dirs| dirs.config_dir().join("mpv-playlist-manager"))
+        directories::BaseDirs::new().map(|dirs| dirs.config_dir().join("mpv-playlist-manager"))
     }
 }
 
@@ -884,7 +885,7 @@ fn load_playlist_and_play(
     ui.set_elapsed_time(SharedString::from("00:00"));
     ui.set_total_time(SharedString::from("00:00"));
     ui.set_duration_seconds(0.0);
-    set_ignore_window(ignore_until, 600);
+    set_ignore_window(ignore_until, 2000);
     let need_observer = !observer_started.swap(true, Ordering::SeqCst);
     if need_observer {
         let obs_timer = attach_mpv_observer(
@@ -964,7 +965,7 @@ fn append_raw_items(
             all_items,
         );
     } else {
-        set_ignore_window(ignore_until, 600);
+        set_ignore_window(ignore_until, 1500);
         let full_entries: Vec<RawEntry> = all_items
             .borrow()
             .iter()
@@ -1514,12 +1515,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = writeln!(stream, "show");
         } else {
             for arg in &cli_args {
-                let abs = fs::canonicalize(arg).unwrap_or_else(|_| PathBuf::from(arg));
+                let raw_path = clipboard_entry_to_path(arg.clone());
+                let abs = fs::canonicalize(&raw_path).unwrap_or(raw_path);
                 let abs_str = abs.to_string_lossy();
                 let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
                 let _ = writeln!(stream, "open:{}", clean_path);
             }
         }
+
         let _ = stream.flush();
         return Ok(());
     }
@@ -1571,7 +1574,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ignore_self_loadlist.clone(),
         ));
     } else if !cli_args.is_empty() {
-        let paths: Vec<PathBuf> = cli_args.into_iter().map(PathBuf::from).collect();
+        let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
         let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
         replace_all_items(
             &ui,
