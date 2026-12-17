@@ -120,8 +120,6 @@ local utils = require("mp.utils")
 local is_primary_mpv = ((mp.get_property("input-ipc-server") or "") == SOCKET_PATH)
 
 
-
-
 -- Reuse an existing managed mpv session for files opened by Explorer or another app.
 mp.add_hook("on_load", 50, function()
     if is_primary_mpv then
@@ -137,10 +135,10 @@ mp.add_hook("on_load", 50, function()
     local py_script = [[
 			import json, os, sys, time
 			sock, lock, fpath = sys.argv[3:6]
-			command = json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n"
+			command = json.dumps({"command": ["loadfile", fpath, "append"]}) + "\n"
 			while True:
 				try:
-					ipc_send(sock, command.encode(), timeout=0.1)
+					ipc_send(sock, command.encode(), timeout=0.5)
 					sys.exit(0)
 				except Exception:
 					pass
@@ -178,7 +176,9 @@ mp.add_hook("on_load", 50, function()
 
     mp.set_property("input-ipc-server", SOCKET_PATH)
     is_primary_mpv = true
+    os.remove(LOCK_FILE)
 end)
+
 
 
 local function run_python_host(py_code, arg1)
