@@ -9,7 +9,7 @@ use interprocess::{
 mod ipc;
 // #[cfg(not(target_os = "linux"))]
 // use directories::ProjectDirs;
-use directories::UserDirs;
+use directories::{BaseDirs, UserDirs};
 use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -61,7 +61,7 @@ fn config_dir_path() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        dirs::config_dir().map(|dir| dir.join("mpv-playlist-manager"))
+        BaseDirs::new().map(|dirs| dirs.config_dir().join("mpv-playlist-manager"))
     }
 }
 
