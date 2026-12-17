@@ -560,7 +560,7 @@ export component AppWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     width: 38px;
                     height: 32px;
-                    icon-size: 24px;
+                    icon-size: 22px;
                     icon-color: root.always-on-top ? #FF8232 : white;
                     bg-color: #18181b;
                     tooltip: root.always-on-top ? "OnTop" : "OnTop Off";
@@ -1109,7 +1109,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         width: 38px;
                         height: 32px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         icon-color: root.shuffle-enabled ? #FF8232 : #ffffff;
                         tooltip: root.shuffle-enabled ? "Shuffle: On" : "Shuffle: Off";
@@ -1129,7 +1129,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         width: 42px;
                         height: 34px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         tooltip: "Previous";
                         tooltip-above: true;
@@ -1143,7 +1143,7 @@ export component AppWindow inherits Window {
                     rew-btn := IconButton {
                         width: 38px;
                         height: 34px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         tooltip: "-" + root.left-click-seek + "s | -" + root.right-click-seek + "s";
                         tooltip-above: true;
@@ -1160,7 +1160,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         width: 50px;
                         height: 34px;
-                        icon-size: 26px;
+                        icon-size: 24px;
                         bg-color: #18181b;
                         tooltip: root.is-paused ? "Play" : "Pause";
                         tooltip-above: true;
@@ -1174,7 +1174,7 @@ export component AppWindow inherits Window {
                     fwd-btn := IconButton {
                         width: 38px;
                         height: 34px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         tooltip: "+" + root.left-click-seek + "s | +" + root.right-click-seek + "s";
                         tooltip-above: true;
@@ -1191,7 +1191,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         width: 42px;
                         height: 34px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         tooltip: "Next";
                         tooltip-above: true;
@@ -1209,7 +1209,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         width: 38px;
                         height: 32px;
-                        icon-size: 22px;
+                        icon-size: 20px;
                         bg-color: #18181b;
                         icon-color: root.loop-mode == 0 ? #ffffff : #FF8232;
                         tooltip: root.loop-mode == 1 ? "Loop: Current File"
