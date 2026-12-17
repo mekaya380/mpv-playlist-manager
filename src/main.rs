@@ -1509,14 +1509,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let full_borrow = all_items.borrow();
             apply_filter(&ui, &full_borrow, "", current_active.as_deref(), false);
             drop(full_borrow);
-            observer_started.store(true, Ordering::SeqCst);
-            kept_timers.borrow_mut().push(attach_mpv_observer(
-                ui.as_weak(),
-                all_items.clone(),
-                active_path.clone(),
-                ignore_self_loadlist.clone(),
-            ));
         }
+        observer_started.store(true, Ordering::SeqCst);
+        kept_timers.borrow_mut().push(attach_mpv_observer(
+            ui.as_weak(),
+            all_items.clone(),
+            active_path.clone(),
+            ignore_self_loadlist.clone(),
+        ));
     } else if !cli_args.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(PathBuf::from).collect();
         let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
