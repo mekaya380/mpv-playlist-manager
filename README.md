@@ -5,6 +5,7 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 ## Features
 
 - **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
+- **Reuse the running mpv session:** Opening a media file with mpv forwards it to the existing managed player and keeps the manager's playlist in sync.
 - **Unified Mouse & Keyboard Navigation:**
   - Single-click, `Ctrl`+click, `Shift`+click, or use `Up` / `Down` / `PageUp` / `PageDown` to select items with a unified `#FF8232` accent highlight.
   - Double-click or press `Enter` to play the selected track (duplicate-safe for repeated local files and stream URLs).

@@ -3,12 +3,10 @@ local AUTO_OPEN = true
 
 
 local IS_WINDOWS = mp.get_property("platform") == "windows"
-local PATH_SEP = IS_WINDOWS and "\\" or "/"
-local TEMP_DIR = os.getenv("TEMP") or os.getenv("TMP")
-    or (IS_WINDOWS and (os.getenv("LOCALAPPDATA") or ".") or "/tmp")
 local SOCKET_PATH = IS_WINDOWS and [[\\.\pipe\mpv-launcher]] or "/tmp/mpv-launcher.sock"
 local CTL_SOCKET = IS_WINDOWS and [[\\.\pipe\mpv-playlist-manager-ctl]] or "/tmp/mpv-playlist-manager-ctl.sock"
-local LOCK_FILE = TEMP_DIR .. PATH_SEP .. "mpv-open.lock"
+local LOCK_FILE = (os.getenv("TEMP") or os.getenv("TMP") or "/tmp")
+    .. (IS_WINDOWS and "\\" or "/") .. "mpv-open.lock"
 local PLAYLIST_MANAGER_BIN = os.getenv("MPV_PLAYLIST_MANAGER_BIN")
     or (IS_WINDOWS and "mpv-playlist-manager.exe" or "mpv-playlist-manager")
 local PYTHON_BIN = IS_WINDOWS and "python" or "python3"
@@ -124,10 +122,7 @@ local is_primary_mpv = ((mp.get_property("input-ipc-server") or "") == SOCKET_PA
 
 
 
--- Runs BEFORE playback starts:
--- 1. First mpv in a Nemo (or any File-Manager) launch closes any old session, writes LOCK_FILE, and claims SOCKET_PATH.
--- 2. Sibling mpv processes from multi-file selection see the fresh LOCK_FILE (< 0.7s old),
---    append their file to the primary mpv's SOCKET_PATH, and quit.
+-- Reuse an existing managed mpv session for files opened by Explorer or another app.
 mp.add_hook("on_load", 50, function()
     if is_primary_mpv then
         return
@@ -140,44 +135,29 @@ mp.add_hook("on_load", 50, function()
     end
 
     local py_script = [[
-			import json, os, subprocess, sys, time
-			sock, ctl, lock, fpath, bin_path = sys.argv[3:8]
+			import json, os, sys, time
+			sock, lock, fpath = sys.argv[3:6]
 			try:
-				if time.time() - os.stat(lock).st_mtime < 0.7:
-					for _ in range(25):
-						try:
-							if fpath:
-								ipc_send(sock, (json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n").encode())
-							sys.exit(0)
-						except Exception:
-							time.sleep(0.03)
-					sys.exit(0)
+				recent_launch = time.time() - os.stat(lock).st_mtime < 0.7
 			except FileNotFoundError:
-				pass
+				recent_launch = False
+
+			attempts = 25 if recent_launch else 1
+			command = json.dumps({"command": ["loadfile", fpath, "append-play"]}) + "\n"
+			for _ in range(attempts):
+				try:
+					ipc_send(sock, command.encode(), timeout=0.05)
+					sys.exit(0)
+				except Exception:
+					time.sleep(0.03)
 
 			open(lock, "w").close()
-			try:
-				ipc_send(sock, b'{"command":["quit"]}\n')
-			except Exception:
-				pass
-
-			try:
-				ipc_send(ctl, b"quit\n")
-			except Exception:
-				pass
-			if os.name != "nt":
-				subprocess.run(["pkill", "-9", "-f", bin_path], stderr=subprocess.DEVNULL)
-			for p in (() if os.name == "nt" else (sock, ctl)):
-				try:
-					os.remove(p)
-				except FileNotFoundError:
-					pass
 			sys.exit(1)
 			]]
 
     local res = mp.command_native({
         name = "subprocess",
-        args = host_args(PYTHON_BIN, "-c", PYTHON_WRAPPER, PYTHON_IPC, py_script, SOCKET_PATH, CTL_SOCKET, LOCK_FILE, file, PLAYLIST_MANAGER_BIN),
+        args = host_args(PYTHON_BIN, "-c", PYTHON_WRAPPER, PYTHON_IPC, py_script, SOCKET_PATH, LOCK_FILE, file),
         capture_stdout = true,
         capture_stderr = true,
         playback_only = false,
