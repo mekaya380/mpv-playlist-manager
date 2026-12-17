@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use clipboard_rs::{Clipboard, ClipboardContext};
 use i_slint_backend_winit::WinitWindowAccessor;
 use interprocess::{
