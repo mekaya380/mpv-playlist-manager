@@ -7,8 +7,8 @@ use interprocess::{
     TryClone,
 };
 mod ipc;
-#[cfg(not(target_os = "linux"))]
-use directories::ProjectDirs;
+// #[cfg(not(target_os = "linux"))]
+// use directories::ProjectDirs;
 use directories::UserDirs;
 use serde::Deserialize;
 use serde_json::Value;
@@ -61,8 +61,7 @@ fn config_dir_path() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        ProjectDirs::from("io", "mpv", "mpv-playlist-manager")
-            .map(|dirs| dirs.config_dir().to_path_buf())
+        dirs::config_dir().map(|dir| dir.join("mpv-playlist-manager"))
     }
 }
 
@@ -106,7 +105,8 @@ fn normalize_mpv_path(path: &str) -> String {
 
     #[cfg(windows)]
     {
-        path.replace('\\', "/").to_lowercase()
+        let cleaned = path.strip_prefix(r"\\?\").unwrap_or(&path);
+        cleaned.replace('\\', "/").to_lowercase()
     }
     #[cfg(not(windows))]
     {
@@ -823,18 +823,27 @@ fn set_ignore_window(ignore_until: &SharedIgnoreUntil, ms: u64) {
         *guard = Some(Instant::now() + Duration::from_millis(ms));
     }
 }
+
 fn spawn_mpv_with_playlist(start_idx: i32) {
     let _ = ipc::remove_mpv_endpoint();
-    let _ = Command::new("mpv")
-        .arg(format!("--input-ipc-server={}", ipc::mpv_endpoint()))
+    let mut cmd = Command::new("mpv");
+    cmd.arg(format!("--input-ipc-server={}", ipc::mpv_endpoint()))
         .arg("--force-window=yes")
         .arg("--idle=yes")
         .arg(format!("--playlist-start={}", start_idx))
         .arg(saved_playlist_path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let _ = cmd.spawn();
 }
 
 fn load_playlist_and_play(
@@ -1464,7 +1473,9 @@ fn main() -> Result<(), slint::PlatformError> {
         } else {
             for arg in &cli_args {
                 let abs = fs::canonicalize(arg).unwrap_or_else(|_| PathBuf::from(arg));
-                let _ = writeln!(stream, "open:{}", abs.to_string_lossy());
+                let abs_str = abs.to_string_lossy();
+                let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+                let _ = writeln!(stream, "open:{}", clean_path);
             }
         }
         let _ = stream.flush();

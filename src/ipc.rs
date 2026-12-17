@@ -1,5 +1,11 @@
-use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions};
+use interprocess::local_socket::{prelude::*, ListenerOptions, Name};
 use std::io;
+
+#[cfg(unix)]
+use interprocess::local_socket::GenericFilePath;
+#[cfg(windows)]
+use interprocess::local_socket::GenericNamespaced;
+#[cfg(unix)]
 use std::path::Path;
 
 pub type IpcStream = LocalSocketStream;
@@ -25,25 +31,39 @@ pub fn mpv_endpoint() -> &'static str {
     }
 }
 
+fn control_endpoint() -> &'static str {
+    #[cfg(unix)]
+    {
+        CONTROL_SOCKET_UNIX
+    }
+    #[cfg(windows)]
+    {
+        CONTROL_PIPE_WINDOWS
+    }
+}
+
+fn to_socket_name(endpoint: &str) -> io::Result<Name<'_>> {
+    #[cfg(unix)]
+    {
+        Path::new(endpoint).to_fs_name::<GenericFilePath>()
+    }
+    #[cfg(windows)]
+    {
+        let pipe_name = endpoint.strip_prefix(r"\\.\pipe\").unwrap_or(endpoint);
+        pipe_name.to_ns_name::<GenericNamespaced>()
+    }
+}
+
 pub fn connect_mpv() -> io::Result<IpcStream> {
     connect(mpv_endpoint())
 }
 
 pub fn connect_control() -> io::Result<IpcStream> {
-    #[cfg(unix)]
-    let endpoint = CONTROL_SOCKET_UNIX;
-    #[cfg(windows)]
-    let endpoint = CONTROL_PIPE_WINDOWS;
-    connect(endpoint)
+    connect(control_endpoint())
 }
 
 pub fn bind_control_listener() -> io::Result<IpcListener> {
-    #[cfg(unix)]
-    let endpoint = CONTROL_SOCKET_UNIX;
-    #[cfg(windows)]
-    let endpoint = CONTROL_PIPE_WINDOWS;
-
-    let name = Path::new(endpoint).to_fs_name::<GenericFilePath>()?;
+    let name = to_socket_name(control_endpoint())?;
     ListenerOptions::new()
         .name(name)
         .try_overwrite(true)
@@ -73,6 +93,6 @@ pub fn remove_control_endpoint() -> io::Result<()> {
 }
 
 fn connect(endpoint: &str) -> io::Result<IpcStream> {
-    let name = Path::new(endpoint).to_fs_name::<GenericFilePath>()?;
+    let name = to_socket_name(endpoint)?;
     LocalSocketStream::connect(name)
 }
