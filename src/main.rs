@@ -1399,6 +1399,47 @@ fn attach_mpv_observer(
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let cli_args: Vec<String> = env::args().skip(1).collect();
+
+    // Fast-path helper CLI flags used by mpv's Lua script (no GUI initialized)
+    if let Some(flag) = cli_args.first().map(String::as_str) {
+        match flag {
+            "--forward-file" => {
+                let Some(raw_file) = cli_args.get(1) else {
+                    std::process::exit(1);
+                };
+                if raw_file.is_empty() {
+                    std::process::exit(1);
+                }
+                let cmd = serde_json::json!({
+                    "command": ["loadfile", raw_file, "append"]
+                })
+                .to_string();
+                if send_mpv_command(&cmd) {
+                    std::process::exit(0);
+                }
+                std::process::exit(1);
+            }
+            "--shuffle" => {
+                let state = cli_args.get(1).map(String::as_str).unwrap_or("0");
+                if let Ok(mut stream) = ipc::connect_control() {
+                    let _ = writeln!(stream, "shuffle:{}", state);
+                    let _ = stream.flush();
+                }
+                std::process::exit(0);
+            }
+            "--toggle" => {
+                if let Ok(mut stream) = ipc::connect_control() {
+                    let _ = writeln!(stream, "toggle");
+                    let _ = stream.flush();
+                    std::process::exit(0);
+                }
+                // Not running yet -> fall through to launch synced with mpv
+            }
+            _ => {}
+        }
+    }
+
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     if let Some(saved_px) = load_saved_font_size() {
@@ -1462,8 +1503,9 @@ fn main() -> Result<(), slint::PlatformError> {
     //     slint::CloseRequestResponse::KeepWindowShown
     // });
 
-    let cli_args: Vec<String> = env::args().skip(1).collect();
-    let launched_from_mpv = cli_args.iter().any(|a| a == "--from-mpv");
+    let launched_from_mpv = cli_args
+        .iter()
+        .any(|a| a == "--from-mpv" || a == "--toggle");
     if let Ok(mut stream) = ipc::connect_control() {
         if launched_from_mpv {
             return Ok(());
