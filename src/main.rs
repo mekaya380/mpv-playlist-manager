@@ -1033,13 +1033,15 @@ fn start_control_socket(
     pending_drop_paths: SharedPaths,
     all_items: SharedItems,
     is_visible: SharedFlag,
+    initial_paths: Vec<PathBuf>,
 ) -> slint::Timer {
     let _ = ipc::remove_control_endpoint();
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
+    let initial_time = (!initial_paths.is_empty()).then(Instant::now);
     let pending_batch: Rc<RefCell<(Vec<PathBuf>, Option<Instant>)>> =
-        Rc::new(RefCell::new((Vec::new(), None)));
+        Rc::new(RefCell::new((initial_paths, initial_time)));
     let batch_for_timer = pending_batch.clone();
 
     let timer = slint::Timer::default();
@@ -1059,7 +1061,7 @@ fn start_control_socket(
                 let mut b = batch_for_timer.borrow_mut();
                 if !b.0.is_empty()
                     && b.1
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(120))
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(450))
                 {
                     b.1 = None;
                     Some(std::mem::take(&mut b.0))
@@ -1436,18 +1438,23 @@ impl Drop for StartupLock {
 fn acquire_windows_startup_lock() -> Option<StartupLock> {
     let lock_path = env::temp_dir().join("mpv-playlist-manager-startup.lock");
     for _ in 0..80 {
-        // 80 * 25ms = up to 2s wait if another instance is currently booting
-        if ipc::connect_control().is_ok() {
-            return None; // Primary instance is now ready!
-        }
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&lock_path)
         {
-            Ok(_) => return Some(StartupLock(lock_path)),
+            Ok(_) => {
+                // Only check connect_control if an instance was ALREADY running before we took the lock
+                if ipc::connect_control_once().is_ok() {
+                    let _ = fs::remove_file(&lock_path);
+                    return None;
+                }
+                return Some(StartupLock(lock_path));
+            }
             Err(_) => {
-                // Clean up stale lock if a previous boot crashed
+                if ipc::connect_control_once().is_ok() {
+                    return None; // Primary instance finished booting!
+                }
                 if let Ok(meta) = fs::metadata(&lock_path) {
                     if let Ok(modified) = meta.modified() {
                         if modified.elapsed().unwrap_or_default() >= Duration::from_secs(5) {
@@ -1462,6 +1469,8 @@ fn acquire_windows_startup_lock() -> Option<StartupLock> {
     }
     None
 }
+
+
 
 fn main() -> Result<(), slint::PlatformError> {
     let cli_args: Vec<String> = env::args().skip(1).collect();
@@ -1506,11 +1515,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     #[cfg(windows)]
-    let _startup_lock = if ipc::connect_control().is_err() {
-        acquire_windows_startup_lock()
-    } else {
-        None
-    };
+    let _startup_lock = acquire_windows_startup_lock();
 
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
@@ -1598,6 +1603,20 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    #[cfg(windows)]
+    let initial_batch_paths: Vec<PathBuf> = if _startup_lock.is_some() && !launched_from_mpv {
+        cli_args
+            .iter()
+            .filter(|a| *a != "--from-mpv" && *a != "--toggle")
+            .cloned()
+            .map(clipboard_entry_to_path)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    #[cfg(not(windows))]
+    let initial_batch_paths: Vec<PathBuf> = Vec::new();
     let all_items: SharedItems = Rc::new(RefCell::new(Vec::new()));
     let active_path: SharedActivePath = Rc::new(RefCell::new(None));
     let ignore_self_loadlist: SharedIgnoreUntil = Arc::new(Mutex::new(None));
@@ -1644,7 +1663,7 @@ fn main() -> Result<(), slint::PlatformError> {
             active_path.clone(),
             ignore_self_loadlist.clone(),
         ));
-    } else if !cli_args.is_empty() {
+    } else if !cli_args.is_empty() && initial_batch_paths.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
         let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
         replace_all_items(
@@ -2393,6 +2412,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_drop_paths.clone(),
         all_items.clone(),
         is_visible.clone(),
+        initial_batch_paths,
     ));
 
     #[cfg(windows)]
