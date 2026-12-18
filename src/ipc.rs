@@ -58,6 +58,11 @@ pub fn connect_mpv() -> io::Result<IpcStream> {
     connect(mpv_endpoint())
 }
 
+pub fn connect_control_once() -> io::Result<IpcStream> {
+    connect(control_endpoint())
+}
+
+
 pub fn connect_control() -> io::Result<IpcStream> {
     #[cfg(unix)]
     {
