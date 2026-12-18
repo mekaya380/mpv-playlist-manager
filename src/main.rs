@@ -1604,7 +1604,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     #[cfg(windows)]
-    let launched_from_mpv = cli_args.iter().any(|a| a == "--from-mpv" || a == "--toggle");
     let initial_batch_paths: Vec<PathBuf> = if _startup_lock.is_some() && !launched_from_mpv {
         cli_args
             .iter()
