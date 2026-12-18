@@ -66,12 +66,14 @@ pub fn connect_control() -> io::Result<IpcStream> {
     #[cfg(windows)]
     {
         let mut last_err = None;
-        for _ in 0..50 {
+        for _ in 0..100 {
             match connect(control_endpoint()) {
                 Ok(stream) => return Ok(stream),
                 Err(err) => {
-                    // Retry if the pipe is temporarily busy or still being recreated
-                    if err.raw_os_error() == Some(231) || err.kind() == io::ErrorKind::WouldBlock {
+                    if err.raw_os_error() == Some(231)
+                        || err.kind() == io::ErrorKind::NotFound
+                        || err.kind() == io::ErrorKind::WouldBlock
+                    {
                         last_err = Some(err);
                         std::thread::sleep(std::time::Duration::from_millis(10));
                         continue;
@@ -80,10 +82,10 @@ pub fn connect_control() -> io::Result<IpcStream> {
                 }
             }
         }
-        Err(last_err
-            .unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Control pipe busy")))
+        Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Control pipe busy")))
     }
 }
+
 
 pub fn bind_control_listener() -> io::Result<IpcListener> {
     let name = to_socket_name(control_endpoint())?;
