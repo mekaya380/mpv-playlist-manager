@@ -1438,18 +1438,23 @@ impl Drop for StartupLock {
 fn acquire_windows_startup_lock() -> Option<StartupLock> {
     let lock_path = env::temp_dir().join("mpv-playlist-manager-startup.lock");
     for _ in 0..80 {
-        // 80 * 25ms = up to 2s wait if another instance is currently booting
-        if ipc::connect_control().is_ok() {
-            return None; // Primary instance is now ready!
-        }
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&lock_path)
         {
-            Ok(_) => return Some(StartupLock(lock_path)),
+            Ok(_) => {
+                // Only check connect_control if an instance was ALREADY running before we took the lock
+                if ipc::connect_control_once().is_ok() {
+                    let _ = fs::remove_file(&lock_path);
+                    return None;
+                }
+                return Some(StartupLock(lock_path));
+            }
             Err(_) => {
-                // Clean up stale lock if a previous boot crashed
+                if ipc::connect_control_once().is_ok() {
+                    return None; // Primary instance finished booting!
+                }
                 if let Ok(meta) = fs::metadata(&lock_path) {
                     if let Ok(modified) = meta.modified() {
                         if modified.elapsed().unwrap_or_default() >= Duration::from_secs(5) {
@@ -1464,6 +1469,8 @@ fn acquire_windows_startup_lock() -> Option<StartupLock> {
     }
     None
 }
+
+
 
 fn main() -> Result<(), slint::PlatformError> {
     let cli_args: Vec<String> = env::args().skip(1).collect();
@@ -1508,11 +1515,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     #[cfg(windows)]
-    let _startup_lock = if ipc::connect_control().is_err() {
-        acquire_windows_startup_lock()
-    } else {
-        None
-    };
+    let _startup_lock = if ipc::connect_control().is_err();
 
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
