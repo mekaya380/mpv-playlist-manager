@@ -1061,7 +1061,7 @@ fn start_control_socket(
                 let mut b = batch_for_timer.borrow_mut();
                 if !b.0.is_empty()
                     && b.1
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(200))
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(450))
                 {
                     b.1 = None;
                     Some(std::mem::take(&mut b.0))
@@ -1604,11 +1604,18 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     #[cfg(windows)]
-    let initial_batch_paths: Vec<PathBuf> = if _startup_lock.is_some() && !cli_args.is_empty() {
-        cli_args.iter().cloned().map(clipboard_entry_to_path).collect()
+    let launched_from_mpv = cli_args.iter().any(|a| a == "--from-mpv" || a == "--toggle");
+    let initial_batch_paths: Vec<PathBuf> = if _startup_lock.is_some() && !launched_from_mpv {
+        cli_args
+            .iter()
+            .filter(|a| *a != "--from-mpv" && *a != "--toggle")
+            .cloned()
+            .map(clipboard_entry_to_path)
+            .collect()
     } else {
         Vec::new()
     };
+
     #[cfg(not(windows))]
     let initial_batch_paths: Vec<PathBuf> = Vec::new();
     let all_items: SharedItems = Rc::new(RefCell::new(Vec::new()));
