@@ -1038,8 +1038,9 @@ fn start_control_socket(
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
+    let initial_time = (!initial_paths.is_empty()).then(Instant::now);
     let pending_batch: Rc<RefCell<(Vec<PathBuf>, Option<Instant>)>> =
-        Rc::new(RefCell::new((Vec::new(), None)));
+        Rc::new(RefCell::new((initial_paths, initial_time)));
     let batch_for_timer = pending_batch.clone();
 
     let timer = slint::Timer::default();
@@ -1059,7 +1060,7 @@ fn start_control_socket(
                 let mut b = batch_for_timer.borrow_mut();
                 if !b.0.is_empty()
                     && b.1
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(120))
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(200))
                 {
                     b.1 = None;
                     Some(std::mem::take(&mut b.0))
@@ -1598,6 +1599,14 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    #[cfg(windows)]
+    let initial_batch_paths: Vec<PathBuf> = if _startup_lock.is_some() && !cli_args.is_empty() {
+        cli_args.iter().cloned().map(clipboard_entry_to_path).collect()
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(windows))]
+    let initial_batch_paths: Vec<PathBuf> = Vec::new();
     let all_items: SharedItems = Rc::new(RefCell::new(Vec::new()));
     let active_path: SharedActivePath = Rc::new(RefCell::new(None));
     let ignore_self_loadlist: SharedIgnoreUntil = Arc::new(Mutex::new(None));
@@ -1644,7 +1653,7 @@ fn main() -> Result<(), slint::PlatformError> {
             active_path.clone(),
             ignore_self_loadlist.clone(),
         ));
-    } else if !cli_args.is_empty() {
+    } else if !cli_args.is_empty() && initial_batch_paths.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
         let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
         replace_all_items(
@@ -2393,6 +2402,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_drop_paths.clone(),
         all_items.clone(),
         is_visible.clone(),
+        initial_batch_paths,
     ));
 
     #[cfg(windows)]
