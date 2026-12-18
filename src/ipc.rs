@@ -59,7 +59,30 @@ pub fn connect_mpv() -> io::Result<IpcStream> {
 }
 
 pub fn connect_control() -> io::Result<IpcStream> {
-    connect(control_endpoint())
+    #[cfg(unix)]
+    {
+        connect(control_endpoint())
+    }
+    #[cfg(windows)]
+    {
+        let mut last_err = None;
+        for _ in 0..50 {
+            match connect(control_endpoint()) {
+                Ok(stream) => return Ok(stream),
+                Err(err) => {
+                    // Retry if the pipe is temporarily busy or still being recreated
+                    if err.raw_os_error() == Some(231) || err.kind() == io::ErrorKind::WouldBlock {
+                        last_err = Some(err);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Err(last_err
+            .unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Control pipe busy")))
+    }
 }
 
 pub fn bind_control_listener() -> io::Result<IpcListener> {

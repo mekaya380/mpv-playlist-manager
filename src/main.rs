@@ -1038,15 +1038,37 @@ fn start_control_socket(
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
+    let pending_batch: Rc<RefCell<(Vec<PathBuf>, Option<Instant>)>> =
+        Rc::new(RefCell::new((Vec::new(), None)));
+    let batch_for_timer = pending_batch.clone();
+
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(50),
+        Duration::from_millis(40),
         move || {
-            while let Ok(paths) = file_rx.try_recv() {
-                if paths.is_empty() {
-                    continue;
+            while let Ok(new_paths) = file_rx.try_recv() {
+                if !new_paths.is_empty() {
+                    let mut b = batch_for_timer.borrow_mut();
+                    b.0.extend(new_paths);
+                    b.1 = Some(Instant::now());
                 }
+            }
+
+            let ready_paths = {
+                let mut b = batch_for_timer.borrow_mut();
+                if !b.0.is_empty()
+                    && b.1
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(120))
+                {
+                    b.1 = None;
+                    Some(std::mem::take(&mut b.0))
+                } else {
+                    None
+                }
+            };
+
+            if let Some(paths) = ready_paths {
                 if let Some(ui) = ui_weak_poll.upgrade() {
                     vis_for_open.store(true, Ordering::SeqCst);
                     show_and_focus_window(&ui);
@@ -1063,6 +1085,7 @@ fn start_control_socket(
             }
         },
     );
+
     if let Ok(listener) = ipc::bind_control_listener() {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -1399,6 +1422,47 @@ fn attach_mpv_observer(
     timer
 }
 
+#[cfg(windows)]
+struct StartupLock(PathBuf);
+
+#[cfg(windows)]
+impl Drop for StartupLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(windows)]
+fn acquire_windows_startup_lock() -> Option<StartupLock> {
+    let lock_path = env::temp_dir().join("mpv-playlist-manager-startup.lock");
+    for _ in 0..80 {
+        // 80 * 25ms = up to 2s wait if another instance is currently booting
+        if ipc::connect_control().is_ok() {
+            return None; // Primary instance is now ready!
+        }
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(_) => return Some(StartupLock(lock_path)),
+            Err(_) => {
+                // Clean up stale lock if a previous boot crashed
+                if let Ok(meta) = fs::metadata(&lock_path) {
+                    if let Ok(modified) = meta.modified() {
+                        if modified.elapsed().unwrap_or_default() >= Duration::from_secs(5) {
+                            let _ = fs::remove_file(&lock_path);
+                            continue;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+    None
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let cli_args: Vec<String> = env::args().skip(1).collect();
 
@@ -1440,6 +1504,13 @@ fn main() -> Result<(), slint::PlatformError> {
             _ => {}
         }
     }
+
+    #[cfg(windows)]
+    let _startup_lock = if ipc::connect_control().is_err() {
+        acquire_windows_startup_lock()
+    } else {
+        None
+    };
 
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
@@ -2323,6 +2394,10 @@ fn main() -> Result<(), slint::PlatformError> {
         all_items.clone(),
         is_visible.clone(),
     ));
+
+    #[cfg(windows)]
+    drop(_startup_lock);
+
     // Drop Prompt Callbacks: "Open" (Replace) vs "Append"
     let pending_clone = pending_drop_paths.clone();
     let all_clone = all_items.clone();
