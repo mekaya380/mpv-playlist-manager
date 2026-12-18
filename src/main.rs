@@ -1033,6 +1033,7 @@ fn start_control_socket(
     pending_drop_paths: SharedPaths,
     all_items: SharedItems,
     is_visible: SharedFlag,
+    initial_paths: Vec<PathBuf>,
 ) -> slint::Timer {
     let _ = ipc::remove_control_endpoint();
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
