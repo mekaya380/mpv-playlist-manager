@@ -1516,6 +1516,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     #[cfg(windows)]
     let _startup_lock = if ipc::connect_control().is_err();
+}
 
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
