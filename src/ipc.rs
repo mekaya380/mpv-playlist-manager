@@ -58,10 +58,10 @@ pub fn connect_mpv() -> io::Result<IpcStream> {
     connect(mpv_endpoint())
 }
 
+#[cfg(windows)]
 pub fn connect_control_once() -> io::Result<IpcStream> {
     connect(control_endpoint())
 }
-
 
 pub fn connect_control() -> io::Result<IpcStream> {
     #[cfg(unix)]
@@ -87,10 +87,10 @@ pub fn connect_control() -> io::Result<IpcStream> {
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Control pipe busy")))
+        Err(last_err
+            .unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Control pipe busy")))
     }
 }
-
 
 pub fn bind_control_listener() -> io::Result<IpcListener> {
     let name = to_socket_name(control_endpoint())?;

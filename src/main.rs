@@ -1655,7 +1655,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ));
     } else if !cli_args.is_empty() && initial_batch_paths.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
-        let (raw_items, folder_label, is_single_dir) = collect_entries_from_paths(&paths, true);
+        let (raw_items, folder_label, _is_single_dir) = collect_entries_from_paths(&paths, true);
         replace_all_items(
             &ui,
             raw_items,
@@ -1664,7 +1664,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &active_path,
             &ignore_self_loadlist,
             &observer_started,
-            !is_single_dir,
+            true,
         );
         auto_play_first = false;
     } else {
