@@ -25,8 +25,8 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 <br>
 
 <p>
-  <img src="screenshots/mpv-playlist-manager.png" alt="Video Playing" height="749" align="left" />
-  <img src="screenshots/mpv_with_modernz.png" alt="Video Playing" height="749" align="right" /> 
+  <img src="screenshots/mpv-playlist-manager.png" alt="Video Playing" height="499" align="left" />
+  <img src="screenshots/mpv_with_modernz.png" alt="Video Playing" height="499" align="right" /> 
 </p>
 <br clear="all" />
 
