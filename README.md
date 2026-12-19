@@ -20,6 +20,11 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
   - Configurable seek intervals (Left-click, Right-click, and Arrow seek) persisted across sessions.
 - **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.
 
+### Screenshot
+
+<p align="center"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p>
+
+
 ## Requirements
 
 - **Linux** (Wayland or X11), or **Windows 10/11**
