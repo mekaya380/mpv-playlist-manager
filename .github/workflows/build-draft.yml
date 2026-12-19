@@ -66,14 +66,12 @@ jobs:
           cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
           cp README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
-          cd release-assets
-          sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
 
       - name: Upload Linux bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: linux-bundle
-          path: release-assets/*
+          path: release-assets/*.tar.gz
           if-no-files-found: error
 
   build-windows:
@@ -110,14 +108,12 @@ jobs:
           Copy-Item "lua_scripts/mpv-playlist-manager.lua" "release-assets/$pkg/lua_scripts/"
           Copy-Item "README.md" "release-assets/$pkg/"
           Compress-Archive -Path "release-assets/$pkg/*" -DestinationPath "release-assets/$pkg.zip"
-          $hash = (Get-FileHash "release-assets/$pkg.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $pkg.zip" | Set-Content -Encoding ascii "release-assets/$pkg.zip.sha256"
 
       - name: Upload Windows bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-bundle
-          path: release-assets/*
+          path: release-assets/*.zip
           if-no-files-found: error
 
   build-macos:
@@ -163,19 +159,18 @@ jobs:
           mkdir -p "release-assets/${PKG_NAME}/ui" "release-assets/${PKG_NAME}/lua_scripts"
           cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
           strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
           cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
           cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
           cp README.md "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
-          cd release-assets
-          shasum -a 256 "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
 
       - name: Upload macOS bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}-bundle
-          path: release-assets/*
+          path: release-assets/*.tar.gz
           if-no-files-found: error
 
   attach-to-draft-release:
@@ -194,6 +189,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Generate unified SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+
       - name: Upload bundles to existing draft release
         uses: softprops/action-gh-release@v2
         with:
@@ -202,6 +202,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             release-assets/*.tar.gz
-            release-assets/*.tar.gz.sha256
             release-assets/*.zip
-            release-assets/*.zip.sha256
+            release-assets/SHA256SUMS

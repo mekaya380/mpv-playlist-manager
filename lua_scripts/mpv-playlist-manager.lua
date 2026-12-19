@@ -3,8 +3,23 @@ local AUTO_OPEN = true
 
 local IS_WINDOWS = mp.get_property("platform") == "windows"
 local SOCKET_PATH = IS_WINDOWS and [[\\.\pipe\mpv-launcher]] or "/tmp/mpv-launcher.sock"
-local PLAYLIST_MANAGER_BIN = os.getenv("MPV_PLAYLIST_MANAGER_BIN")
-    or (IS_WINDOWS and "mpv-playlist-manager.exe" or "mpv-playlist-manager")
+local PLAYLIST_MANAGER_BIN = os.getenv("MPV_PLAYLIST_MANAGER_BIN") or (function()
+    if IS_WINDOWS then
+        return "mpv-playlist-manager.exe"
+    end
+    for _, candidate in ipairs({
+        "/usr/local/bin/mpv-playlist-manager",
+        "/opt/homebrew/bin/mpv-playlist-manager",
+    }) do
+        local f = io.open(candidate, "r")
+        if f then
+            f:close()
+            return candidate
+        end
+    end
+    return "mpv-playlist-manager"
+end)()
+
 
 local IS_FLATPAK = (not IS_WINDOWS) and (function()
     local f = io.open("/.flatpak-info", "r")
