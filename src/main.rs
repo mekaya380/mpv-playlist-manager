@@ -1470,8 +1470,6 @@ fn acquire_windows_startup_lock() -> Option<StartupLock> {
     None
 }
 
-
-
 fn main() -> Result<(), slint::PlatformError> {
     let cli_args: Vec<String> = env::args().skip(1).collect();
 
@@ -1571,14 +1569,6 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
-
-    // ui.window().on_close_requested(move || {
-    //     if let Some(ui) = ui_weak_close.upgrade() {
-    //         vis_close.store(false, Ordering::SeqCst);
-    //         hide_window_cleanly(&ui);
-    //     }
-    //     slint::CloseRequestResponse::KeepWindowShown
-    // });
 
     let launched_from_mpv = cli_args
         .iter()
