@@ -1471,7 +1471,10 @@ fn acquire_windows_startup_lock() -> Option<StartupLock> {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let cli_args: Vec<String> = env::args().skip(1).collect();
+    let cli_args: Vec<String> = env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with("-psn_"))
+        .collect();
 
     // Fast-path helper CLI flags used by mpv's Lua script (no GUI initialized)
     if let Some(flag) = cli_args.first().map(String::as_str) {

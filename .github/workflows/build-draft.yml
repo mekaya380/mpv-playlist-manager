@@ -1,4 +1,4 @@
-name: Build Draft Linux and Windows Bundles
+name: Build Draft Linux, Windows, and macOS Bundles
 run-name: Build ${{ inputs.tag_name }} (${{ github.ref_name }})
 
 on:
@@ -120,10 +120,68 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS bundle (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-latest-${{ matrix.arch }}-v1
+
+      - name: Run tests
+        if: matrix.arch == 'aarch64'
+        run: cargo test --locked --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package macOS archive
+        env:
+          TAG: ${{ inputs.tag_name || github.sha }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          PKG_NAME="mpv-playlist-manager-${TAG}-macos-${ARCH}"
+          mkdir -p "release-assets/${PKG_NAME}/ui" "release-assets/${PKG_NAME}/lua_scripts"
+          cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
+          cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
+          cp README.md "release-assets/${PKG_NAME}/"
+          tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
+          cd release-assets
+          shasum -a 256 "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+
+      - name: Upload macOS bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-bundle
+          path: release-assets/*
+          if-no-files-found: error
+
   attach-to-draft-release:
     name: Attach bundles to existing draft release
     if: github.event_name == 'workflow_dispatch'
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
