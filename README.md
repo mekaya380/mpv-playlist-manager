@@ -1,4 +1,4 @@
-# mpv Playlist Manager
+# mpv-playlist-manager
 
 A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
 
@@ -22,7 +22,8 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 
 ### Screenshot
 
-<p align="center"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p>
+<p align="center"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p> 
+<p align="center"><img src="screenshots/mpv_with_modernz.png" alt="Video Playing"/></p>
 
 
 ## Requirements
