@@ -21,20 +21,18 @@ A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https:
 - **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.
 
 ### Screenshot
-<br>
-<br>
 
-<p>
+<!-- <p>
   <img src="screenshots/mpv-playlist-manager.png" alt="Video Playing" height="499" align="left" />
   <img src="screenshots/mpv_with_modernz.png" alt="Video Playing" height="499" align="right" /> 
 </p>
-<br clear="all" />
+<br clear="all" /> -->
 
 
 
 
-<!-- <p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing" width="300"/></p> 
-<p align="center"><img src="screenshots/mpv_with_modernz.png" alt="Video Playing"/></p> -->
+<p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p> 
+
 
 
 ## Requirements
