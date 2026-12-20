@@ -1506,18 +1506,25 @@ fn main() -> Result<(), slint::PlatformError> {
                     std::process::exit(0);
                 }
 
-                // 2. Fallback: mpv-playlist-manager is closed, append directly to active mpv
-                let mut sent_any = false;
-                for raw_path in &valid_files {
-                    let cmd = serde_json::json!({
-                        "command": ["loadfile", raw_path.to_string_lossy(), "append"]
-                    })
-                    .to_string();
-                    if send_mpv_command(&cmd) {
-                        sent_any = true;
+                // 2. Fallback: mpv-playlist-manager is closed, check if an active mpv is running
+                if ipc::connect_mpv().is_ok() {
+                    if let Ok(exe) = env::current_exe() {
+                        let mut cmd = Command::new(exe);
+                        cmd.arg("--from-mpv");
+                        for raw_path in &valid_files {
+                            let abs =
+                                fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.clone());
+                            let abs_str = abs.to_string_lossy();
+                            let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+                            cmd.arg(clean_path);
+                        }
+                        let _ = cmd.spawn();
+                        std::process::exit(0);
                     }
                 }
-                std::process::exit(if sent_any { 0 } else { 1 });
+
+                // 3. No active mpv found -> exit 1 so Lua claims primary mpv status
+                std::process::exit(1);
             }
 
             "--shuffle" => {
@@ -1641,6 +1648,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let observer_started: SharedFlag = Arc::new(AtomicBool::new(false));
     let kept_timers: Rc<RefCell<Vec<slint::Timer>>> = Rc::new(RefCell::new(Vec::new()));
     let mut auto_play_first = false;
+    let pending_drop_paths: SharedPaths = Rc::new(RefCell::new(Vec::new()));
     if launched_from_mpv {
         let mut synced = None;
         for _ in 0..15 {
@@ -1681,6 +1689,19 @@ fn main() -> Result<(), slint::PlatformError> {
             active_path.clone(),
             ignore_self_loadlist.clone(),
         ));
+
+        let extra_paths: Vec<PathBuf> = cli_args
+            .iter()
+            .filter(|a| *a != "--from-mpv" && *a != "--toggle")
+            .cloned()
+            .map(clipboard_entry_to_path)
+            .collect();
+        if !extra_paths.is_empty() {
+            let count = extra_paths.len() as i32;
+            *pending_drop_paths.borrow_mut() = extra_paths;
+            ui.set_dropped_count(count);
+            ui.set_show_drop_prompt(true);
+        }
     } else if !cli_args.is_empty() && initial_batch_paths.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
         let (raw_items, folder_label, _is_single_dir) = collect_entries_from_paths(&paths, true);
@@ -2424,7 +2445,6 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     });
-    let pending_drop_paths: SharedPaths = Rc::new(RefCell::new(Vec::new()));
     kept_timers.borrow_mut().push(start_control_socket(
         ui.as_weak(),
         pending_drop_paths.clone(),
