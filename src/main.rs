@@ -1480,21 +1480,46 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(flag) = cli_args.first().map(String::as_str) {
         match flag {
             "--forward-file" => {
-                let Some(raw_file) = cli_args.get(1) else {
-                    std::process::exit(1);
-                };
-                if raw_file.is_empty() {
+                if cli_args.len() < 2 {
                     std::process::exit(1);
                 }
-                let cmd = serde_json::json!({
-                    "command": ["loadfile", raw_file, "append"]
-                })
-                .to_string();
-                if send_mpv_command(&cmd) {
+                let valid_files: Vec<PathBuf> = cli_args[1..]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .map(clipboard_entry_to_path)
+                    .collect();
+                if valid_files.is_empty() {
+                    std::process::exit(1);
+                }
+
+                // 1. If mpv-playlist-manager is running, route through its control socket
+                //    so the user gets the Open / Append prompt!
+                if let Ok(mut stream) = ipc::connect_control() {
+                    for raw_path in &valid_files {
+                        let abs = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.clone());
+                        let abs_str = abs.to_string_lossy();
+                        let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+                        let _ = writeln!(stream, "open:{}", clean_path);
+                    }
+                    let _ = stream.flush();
                     std::process::exit(0);
                 }
-                std::process::exit(1);
+
+                // 2. Fallback: mpv-playlist-manager is closed, append directly to active mpv
+                let mut sent_any = false;
+                for raw_path in &valid_files {
+                    let cmd = serde_json::json!({
+                        "command": ["loadfile", raw_path.to_string_lossy(), "append"]
+                    })
+                    .to_string();
+                    if send_mpv_command(&cmd) {
+                        sent_any = true;
+                    }
+                }
+                std::process::exit(if sent_any { 0 } else { 1 });
             }
+
             "--shuffle" => {
                 let state = cli_args.get(1).map(String::as_str).unwrap_or("0");
                 if let Ok(mut stream) = ipc::connect_control() {

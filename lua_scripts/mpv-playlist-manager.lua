@@ -7,10 +7,18 @@ local PLAYLIST_MANAGER_BIN = os.getenv("MPV_PLAYLIST_MANAGER_BIN") or (function(
     if IS_WINDOWS then
         return "mpv-playlist-manager.exe"
     end
-    for _, candidate in ipairs({
+
+    local home = os.getenv("HOME")
+    local candidates = {
         "/usr/local/bin/mpv-playlist-manager",
         "/opt/homebrew/bin/mpv-playlist-manager",
-    }) do
+    }
+
+    if home then
+        table.insert(candidates, 2, home .. "/.local/bin/mpv-playlist-manager")
+    end
+
+    for _, candidate in ipairs(candidates) do
         local f = io.open(candidate, "r")
         if f then
             f:close()
@@ -54,26 +62,51 @@ mp.add_hook("on_load", 50, function()
         return
     end
 
-    local file = mp.get_property("stream-open-filename") or ""
-    local is_windows_absolute = file:match("^%a:[/\\]") or file:match("^\\\\")
-    if file ~= "" and not file:match("://") and not file:match("^/") and not is_windows_absolute then
-        file = utils.join_path(mp.get_property("working-directory") or "", file)
+    local cwd = mp.get_property("working-directory") or ""
+    local function resolve_path(p)
+        if not p or p == "" then
+            return ""
+        end
+        local is_windows_absolute = p:match("^%a:[/\\]") or p:match("^\\\\")
+        if not p:match("://") and not p:match("^/") and not is_windows_absolute then
+            return utils.join_path(cwd, p)
+        end
+        return p
     end
 
-    local res = mp.command_native({
-        name = "subprocess",
-        args = manager_args("--forward-file", file),
-        playback_only = false,
-    })
+    local files = {}
+    local pl = mp.get_property_native("playlist") or {}
+    if #pl > 0 then
+        for _, entry in ipairs(pl) do
+            local resolved = resolve_path(entry.filename)
+            if resolved ~= "" then
+                table.insert(files, resolved)
+            end
+        end
+    else
+        local single = resolve_path(mp.get_property("stream-open-filename") or "")
+        if single ~= "" then
+            table.insert(files, single)
+        end
+    end
 
-    if res and res.status == 0 then
-        mp.command("quit")
-        return
+    if #files > 0 then
+        local res = mp.command_native({
+            name = "subprocess",
+            args = manager_args("--forward-file", unpack(files)),
+            playback_only = false,
+        })
+
+        if res and res.status == 0 then
+            mp.command("quit")
+            return
+        end
     end
 
     mp.set_property("input-ipc-server", SOCKET_PATH)
     is_primary_mpv = true
 end)
+
 
 -- Auto-open a fresh mpv-playlist-manager synced to this mpv session (when AUTO_OPEN = true)
 if AUTO_OPEN then
