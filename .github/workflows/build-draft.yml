@@ -194,6 +194,13 @@ jobs:
           cd release-assets
           sha256sum *.tar.gz *.zip > SHA256SUMS
 
+      - name: Delete existing release if re-tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release delete "$TAG" --yes || true         
+
       - name: Upload bundles to existing draft release
         uses: softprops/action-gh-release@v2
         with:
