@@ -1493,8 +1493,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     std::process::exit(1);
                 }
 
-                // 1. If mpv-playlist-manager is running, route through its control socket
-                //    so the user gets the Open / Append prompt!
+                // 1. If mpv-playlist-manager is already open (all OSes), route to it for the Open / Append popup
                 if let Ok(mut stream) = ipc::connect_control() {
                     for raw_path in &valid_files {
                         let abs = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.clone());
@@ -1506,7 +1505,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     std::process::exit(0);
                 }
 
-                // 2. Fallback: mpv-playlist-manager is closed, check if an active mpv is running
+                // 2. On Linux/macOS, if mpv is already active while playlist-manager is closed,
+                //    launch playlist-manager synced with mpv and show the Open / Append popup
+                #[cfg(not(windows))]
                 if ipc::connect_mpv().is_ok() {
                     if let Ok(exe) = env::current_exe() {
                         let mut cmd = Command::new(exe);
@@ -1515,16 +1516,25 @@ fn main() -> Result<(), slint::PlatformError> {
                             let abs =
                                 fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.clone());
                             let abs_str = abs.to_string_lossy();
-                            let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
-                            cmd.arg(clean_path);
+                            cmd.arg(abs_str.as_ref());
                         }
                         let _ = cmd.spawn();
                         std::process::exit(0);
                     }
                 }
 
-                // 3. No active mpv found -> exit 1 so Lua claims primary mpv status
-                std::process::exit(1);
+                // 3. On Windows (or fallback), append directly to active mpv without spawning extra processes
+                let mut sent_any = false;
+                for raw_path in &valid_files {
+                    let cmd = serde_json::json!({
+                        "command": ["loadfile", raw_path.to_string_lossy(), "append"]
+                    })
+                    .to_string();
+                    if send_mpv_command(&cmd) {
+                        sent_any = true;
+                    }
+                }
+                std::process::exit(if sent_any { 0 } else { 1 });
             }
 
             "--shuffle" => {
