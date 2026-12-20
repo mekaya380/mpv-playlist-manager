@@ -1714,18 +1714,56 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     } else if !cli_args.is_empty() && initial_batch_paths.is_empty() {
         let paths: Vec<PathBuf> = cli_args.into_iter().map(clipboard_entry_to_path).collect();
-        let (raw_items, folder_label, _is_single_dir) = collect_entries_from_paths(&paths, true);
-        replace_all_items(
-            &ui,
-            raw_items,
-            &folder_label,
-            &all_items,
-            &active_path,
-            &ignore_self_loadlist,
-            &observer_started,
-            true,
-        );
-        auto_play_first = false;
+
+        // Check if an active mpv instance is already running while playlist-manager was closed
+        if let Some((raw_items, current_idx)) = fetch_playlist_from_mpv() {
+            let folder_label = raw_items
+                .first()
+                .and_then(|(_, p)| Path::new(p).parent())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Synced from mpv".to_string());
+            ui.set_current_folder(SharedString::from(folder_label));
+
+            let items = to_media_items(raw_items);
+            if let Some(active) = items.get(current_idx.max(0) as usize) {
+                *active_path.borrow_mut() = Some(active.path.to_string());
+            }
+
+            *all_items.borrow_mut() = items;
+            let current_active = active_path.borrow().clone();
+            let full_borrow = all_items.borrow();
+            apply_filter(&ui, &full_borrow, "", current_active.as_deref(), false);
+            drop(full_borrow);
+
+            observer_started.store(true, Ordering::SeqCst);
+            kept_timers.borrow_mut().push(attach_mpv_observer(
+                ui.as_weak(),
+                all_items.clone(),
+                active_path.clone(),
+                ignore_self_loadlist.clone(),
+            ));
+
+            let count = paths.len() as i32;
+            *pending_drop_paths.borrow_mut() = paths;
+            ui.set_dropped_count(count);
+            ui.set_show_drop_prompt(true);
+            auto_play_first = false;
+        } else {
+            // Cold start (no active mpv): load and play immediately without popup
+            let (raw_items, folder_label, _is_single_dir) =
+                collect_entries_from_paths(&paths, true);
+            replace_all_items(
+                &ui,
+                raw_items,
+                &folder_label,
+                &all_items,
+                &active_path,
+                &ignore_self_loadlist,
+                &observer_started,
+                true,
+            );
+            auto_play_first = false;
+        }
     } else {
         let initial_dir = load_last_dir().unwrap_or_else(default_video_dir);
         ui.set_current_folder(SharedString::from(initial_dir.to_string_lossy().as_ref()));
@@ -1739,6 +1777,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let full_borrow = all_items.borrow();
         apply_filter(&ui, &full_borrow, "", None, false);
     }
+
     // Search bar filter
     let ui_weak = ui.as_weak();
     let all_clone = all_items.clone();
