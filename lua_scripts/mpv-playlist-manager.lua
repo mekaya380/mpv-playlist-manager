@@ -1,4 +1,4 @@
--- Set to false to only open mpv-playlist-manager manually via hotkey / ModernZ button
+-- Set to false to only open mpv-playlist-manager toggle manually via hotkey / ModernZ button
 local AUTO_OPEN = true
 
 local IS_WINDOWS = mp.get_property("platform") == "windows"
@@ -148,30 +148,41 @@ mp.register_script_message("cycle-loop-3state", function()
 end)
 
 -- State variables for non-destructive shuffle:
+-- Instead of reordering mpv's playlist, we keep a "bag" of unplayed 0-based indices
+-- and a stack of previously played indices so "Previous" walks back accurately.
 local shuffle_state = false
 local shuffle_bag = {}
 local shuffle_history = {}
 local last_count = -1
 
+-- Seed Lua's PRNG once at script load so each mpv session gets a different order
 math.randomseed(os.time())
 
+-- Builds a randomized list of all playlist indices (0 .. count-1),
+-- skipping `exclude_pos` (usually the currently playing track) so it won't repeat immediately.
 local function rebuild_shuffle_bag(exclude_pos)
     shuffle_bag = {}
     local count = mp.get_property_number("playlist-count", 0)
     last_count = count
-
+    -- 1. Fill the bag with every valid 0-based index except the current track
     for i = 0, count - 1 do
         if i ~= exclude_pos then
             table.insert(shuffle_bag, i)
         end
     end
 
+    -- 2. Fisher-Yates shuffle: walk backward and swap each item with a random earlier item.
+    --    Guarantees every permutation is equally likely in O(n) time.
     for i = #shuffle_bag, 2, -1 do
         local j = math.random(i)
         shuffle_bag[i], shuffle_bag[j] = shuffle_bag[j], shuffle_bag[i]
     end
 end
 
+
+
+-- Draws and removes the next unplayed index from `shuffle_bag`.
+-- Automatically deals a fresh bag if the playlist length changed or all tracks were played.
 local function pop_next_shuffled()
     local count = mp.get_property_number("playlist-count", 0)
     local curr = mp.get_property_number("playlist-pos", -1)
@@ -188,6 +199,7 @@ local function notify_launcher_shuffle(enabled)
     run_manager_async("--shuffle", enabled and "1" or "0")
 end
 
+-- Forward shuffle state changes to mpv-playlist-manager's control socket
 mp.register_script_message("set-shuffle", function(state_str)
     local next_state = (tostring(state_str) == "1" or tostring(state_str) == "true")
     if next_state ~= shuffle_state then
@@ -202,6 +214,10 @@ mp.register_script_message("set-shuffle", function(state_str)
     notify_launcher_shuffle(shuffle_state)
 end)
 
+-- Optional hotkey support in mpv's input.conf hotkey or ModernZ button: `script-message toggle-shuffle`
+-- script-message toggle-shuffle                <--toggle shuffle
+-- script-message toggle-shuffle-next           <--next button (mpv default >)
+-- script-message toggle-shuffle-prev           <--preious button (mpv default <)
 mp.register_script_message("toggle-shuffle", function()
     local next_state = not shuffle_state
     mp.commandv("script-message", "set-shuffle", next_state and "1" or "0")

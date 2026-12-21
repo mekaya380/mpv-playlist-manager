@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6b2374"/>
+      <stop offset="100%" stop-color="#48144f"/>
+    </linearGradient>
+    <linearGradient id="edgeHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="15%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Purple rounded square matching v7 outer dimensions (440x440 centered at 256,256) with v11 rounded corners -->
+  <rect x="36" y="36" width="440" height="440" rx="95" ry="95" fill="url(#bgGrad)"/>
+  <rect x="36" y="36" width="440" height="440" rx="95" ry="95" fill="url(#edgeHighlight)"/>
+
+  <!-- Inner artwork scaled proportionally inside the 440x440 container -->
+  <!-- Content box: left=92, right=420 (width=328), top=110, bottom=402 -->
+
+  <!-- Large solid white play triangle spanning the top two rows -->
+  <path d="M 102 112
+           C 96 108, 92 112, 92 120
+           L 92 242
+           C 92 250, 96 254, 102 250
+           L 204 187
+           C 210 183, 210 179, 204 175
+           Z"
+        fill="#f3f3f5"/>
+
+  <!-- Row 1 (shortened, right of play triangle) -->
+  <rect x="228" y="120" width="192" height="30" rx="15" ry="15" fill="#f3f3f5"/>
+
+  <!-- Row 2 (shortened, right of play triangle) -->
+  <rect x="228" y="202" width="192" height="30" rx="15" ry="15" fill="#f3f3f5"/>
+
+  <!-- Row 3 (full width) -->
+  <rect x="92" y="284" width="328" height="30" rx="15" ry="15" fill="#f3f3f5"/>
+
+  <!-- Row 4 (full width) -->
+  <rect x="92" y="366" width="328" height="30" rx="15" ry="15" fill="#f3f3f5"/>
+</svg>
