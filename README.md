@@ -1,7 +1,4 @@
-
-<img align="left" width="50" height="50" src="screenshots/logo.png" alt="Logo">
-
-# mpv-playlist-manager 
+# mpv-playlist-manager <img align="left" width="50" height="50" src="screenshots/logo.png" alt="Logo">
 A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
 <br clear="left"/>
 
