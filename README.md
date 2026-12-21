@@ -113,7 +113,7 @@ macOS:   ~/Library/Application Support/mpv/
 
 4. **Keybinds**
 
-New Keybinds for `input.conf` / `modernz.conf` or `osc.conf` if you use stock mpv osc.
+New keybind options for `input.conf` / `modernz.conf` or `osc.conf` if you use stock mpv osc.
 
 ```
 New in modernz.lua:
