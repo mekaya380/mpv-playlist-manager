@@ -3,9 +3,11 @@
 A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
 
 ---
+
 <p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p> 
 
 ---
+
 ## Features
 
   - **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
@@ -21,18 +23,16 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
     + **Playlist:** m3u, m3u8
     + **anything else:**  Open with mpv..., playlist manager will catch it  
 
----   
+---
 
 ## Requirements
 
-- **[`mpv`](https://mpv.io)**  
-- **[`mpv-playlist-manager.lua`](https://github.com/mekaya380/mpv-playlist-manager/blob/ee8fd99f41b153666f0468f92e7542debec5dd10/lua_scripts/mpv-playlist-manager.lua)**
-
+- **[`mpv`](https://mpv.io)** (tested with v0.42) 
+- **[`mpv-playlist-manager.lua`](https://github.com/mekaya380/mpv-playlist-manager/blob/ee8fd99f41b153666f0468f92e7542debec5dd10/lua_scripts/mpv-playlist-manager.lua)** (installation see below)
 
 ---
 
-
-## Grab a Build from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest) or Build from source 
+## Build from source 
 
 ```bash
 git clone https://github.com/mekaya380/mpv-playlist-manager.git
@@ -43,19 +43,50 @@ cargo build --release
 
 ## Installation
 
-1. **Disable Stock OSC**
+* ### Linux
 
-   - Add `osc=no` in your `mpv.conf`
-   - (OPTIONAL) Add `title-bar=no` in your `mpv.conf` for a clean look without the native window top bar
+  + Download Latest Linux Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
+  + If you use a **mpv native package**, run inside your extracted folder: 
+  ```bash
+   chmod +x install.sh
+   ./install.sh
+  ```
+  + If you use the **mpv Flatpak Version**, run this command inside your extracted folder. This ensures that io.mpv.Mpv and mpv-playlist-manager can cammunicate with each other.
+  ```bash
+   chmod +x install-flatpak.sh
+   ./install-flatpak.sh
+  ```
+  + To **uninstall** mpv-playlist-manager, run inside your extracted folder:  
+  ```bash
+   chmod +x uninstall.sh
+   ./uninstall.sh
+  ```
+* ### macOS
+  + Download your latest MacOS Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest), extract and install.
+  + I have never used MacOS before nor do i have access to it, according to Google you have to run this command to clear the browser download quarantine flag once in the terminal. **Please give me feedback, if this step is necesarry on MacOS!** No further steps needed the lua script covers all needed **PATH's**.
+    ```bash
+    xattr -dr com.apple.quarantine mpv-playlist-manager
+    sudo mv mpv-playlist-manager /usr/local/bin/
+    ```
+  
+* ### Windows
+  * Download Latest Windows Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
+  * Extract and copy the mpv-playlist-manager folder to your desired location and run `install_mpv-playlist-manager.bat`  If you move the Folder to another location, repeat this step.
+  * Uninstall anytime via Settings -> Apps -> Installed Apps or run `uninstall_mpv-playlist-manager.bat` which will be created when you run the install script.
+  * You must also ensure that mpv's PATH is in your environment variables. Copy `mpv_add_PATH.bat` and `mpv_remove_PATH.bat` where your `mpv.exe` is located and run them to add/remove PATH.  
 
-2. **Copy Files**
-
-   - Place `modernz.lua` in your mpv `scripts` directory
-   - Place `modernz-icons.ttf` in your mpv `fonts` directory
-   - (OPTIONAL) Place `modernz-locale.json` in your mpv `script-opts` directory
-   - (OPTIONAL) Place `thumbfast.lua` in your mpv `scripts` directory
-
-3. **Locations for the Lua Scripts**
+### Lua Scripts
+* **If you are going to use ModernZ put `osc=no` in your `mpv.conf`**
+1. **Downloads**
+- **[`mpv-playlist-manager.lua`](https://github.com/mekaya380/mpv-playlist-manager/blob/ee8fd99f41b153666f0468f92e7542debec5dd10/lua_scripts/mpv-playlist-manager.lua)** **(mandatory)**, is **required** for seamless integration between `mpv` and the playlist manager (handling `set-shuffle` `3Stage-loop` script messages, launching/toggling the window from `mpv`, and keeping IPC state synchronized). Set `local AUTO_OPEN = false` if you want to toggle it manually.
+- **[`ModernZ updated`](https://github.com/mekaya380/mpv-playlist-manager/tree/4fb445b2f8ee6df9aad206765493904f9af35341/lua_scripts/ModernZ_v0.3.3_updated)** **(recommended)**,  Original Credit: [Samillion/ModernZ](https://github.com/Samillion/ModernZ)
+  - it has several bug fixes, like upper OSC fade background works now properly  
+  - window control buttons can be resized and change with the scale factor 
+  - the new Shuffle and 3Stage Loop functions with color change when active are implemented
+  - all necessary modifications for the `jumpskip` script to work are also included
+- **[`thumbfast`](https://github.com/po5/thumbfast)** (optional), video thumbnail previews
+- **[`jumpskip`](https://github.com/JumpSkip/mpv-jumpskip)** (optional), detects and skips media segments (intros, recaps, outros/credits, and previews) 
+2. **Locations for the Lua Scripts**
 
 ```
 Linux:   ~/.config/mpv/
@@ -63,8 +94,7 @@ Flatpak: ~/.var/app/io.mpv.Mpv/config/mpv
 Windows: C:/Users/%username%/AppData/Roaming/mpv/
 macOS:   ~/Library/Application Support/mpv/
 ```
-
-4. **Folder Structure** [[mpv manual](https://mpv.io/manual/master/#files)]
+3. **Folder Structure** 
 
 ```
 📁 mpv/
@@ -73,8 +103,7 @@ macOS:   ~/Library/Application Support/mpv/
 ├── 📁 script-opts/
 │   ├── 📄 modernz.conf   (recommended)
 │   ├── 📄 thumbfast.conf (optional)
-│   ├── 📄 jumpskip.conf  (optional)
-│   └── 📄 (optional)
+│   └── 📄 jumpskip.conf  (optional)
 └── 📁 scripts/
     ├── 📄 mpv-playlist-manager.lua (mandatory)
     ├── 📄 modernz.lua    (recommended)
@@ -82,67 +111,22 @@ macOS:   ~/Library/Application Support/mpv/
     └── 📄 jumpskip.lua   (optional)
 ```
 
+4. **Keybinds**
 
-### Flatpak `mpv` (`io.mpv.Mpv`) Setup
+New Keybinds for `input.conf` / `modernz.conf` or `osc.conf` if you use stock mpv osc.
 
-If you use the Flatpak version of `mpv` instead of a native package:
+```
+New in modernz.lua:
+#   script-message cycle-layout               # Cycle layout [default, compact, mini, seekbar]
 
-1. **Allow Flatpak `mpv` to share `/tmp` IPC sockets with the host:**
-   ```bash
-   flatpak override --user --talk-name=org.freedesktop.Flatpak io.mpv.Mpv
-   ```
-
-2. **Create an `mpv` wrapper on your `PATH`** (e.g., `~/.local/bin/mpv`) so `mpv-playlist-manager` can launch Flatpak `mpv`:
-   ```bash
-   mkdir -p ~/.local/bin
-   cat << 'EOF' > ~/.local/bin/mpv
-   #!/usr/bin/env bash
-   exec flatpak run io.mpv.Mpv "\$@"
-   EOF
-   chmod +x ~/.local/bin/mpv
-   ```
-   *(Make sure `~/.local/bin` is in your `PATH`, and place `mpv-playlist-manager.lua` inside `~/.var/app/io.mpv.Mpv/config/mpv/scripts/`.)*
-
-```bash
-sudo tee /usr/local/bin/mpv > /dev/null << 'EOF'
-#!/usr/bin/env bash
-exec flatpak run io.mpv.Mpv "$@"
-EOF
-sudo chmod +x /usr/local/bin/mpv
+New from mpv-playlist-manager-lua:
+#   script-message toggle-playlist-manager    # Toggle playlist-manager on/off
+#   script-message cycle-loop-3state          # Cycle Loop Off,File,Playlist
+#   script-message toggle-shuffle             # Toggle Shuffle on/off
+#   script-message shuffle-prev               # prev in new Shuffle mode
+#   script-message shuffle-next               # next in new Shuffle mode
 ```
 
-
-## `mpv` Scripts Setup
-
-### Required: `mpv-playlist-manager.lua`
-`mpv/scripts/mpv-playlist-manager.lua` is **required** for seamless integration between `mpv` and the playlist manager (handling `set-shuffle` script messages, launching/toggling the window from `mpv`, and keeping IPC state synchronized).
-
-```bash
-mkdir -p ~/.config/mpv/scripts
-cp lua_scripts/mpv-playlist-manager.lua ~/.config/mpv/scripts/
-```
-
-On Windows, copy the script into mpv's scripts directory from PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force "$env:APPDATA\mpv\scripts" | Out-Null
-Copy-Item lua_scripts\mpv-playlist-manager.lua "$env:APPDATA\mpv\scripts\"
-```
-
-Make sure Python 3 and the manager executable are available to mpv via `PATH` or `MPV_PLAYLIST_MANAGER_BIN`.
-
-### Optional: ModernZ OSC (`modernz.lua` & `modernz.conf`)
-If you want the matching ModernZ on-screen controller layout and custom button integration, copy the optional ModernZ files as well:
-
-```bash
-mkdir -p ~/.config/mpv/scripts ~/.config/mpv/script-opts
-cp lua_scripts/ModernZ_v0.3.3_updated/modernz.lua ~/.config/mpv/scripts/
-cp lua_scripts/ModernZ_v0.3.3_updated/modernz.conf ~/.config/mpv/script-opts/
-```
-
-## Windows and Linux release builds
-
-Pull requests targeting `main` automatically run Linux and Windows tests and builds. After this workflow is merged to the default branch, it can also be started from the Actions tab: select **Build Draft Linux and Windows Bundles**, provide the tag of an existing draft release, and it will attach both platform archives and SHA-256 checksums to that draft.
 
 
 
