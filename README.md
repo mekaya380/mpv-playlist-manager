@@ -1,68 +1,116 @@
 # mpv-playlist-manager
 
-A fast, keyboard- and mouse-friendly desktop playlist manager for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
+A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
 
-## Features
-
-- **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
-- **Reuse the running mpv session:** Opening a media file with mpv forwards it to the existing managed player and keeps the manager's playlist in sync.
-- **Unified Mouse & Keyboard Navigation:**
-  - Single-click, `Ctrl`+click, `Shift`+click, or use `Up` / `Down` / `PageUp` / `PageDown` to select items with a unified `#FF8232` accent highlight.
-  - Double-click or press `Enter` to play the selected track (duplicate-safe for repeated local files and stream URLs).
-  - Press `Delete` or use the adaptive right-click context menu to remove selected items.
-- **Drag-and-Drop Reordering & File Loading:**
-  - Drag and drop local media files, folders, or `.m3u` / `.m3u8` playlists onto the window to replace or append to the queue.
-  - Toggle **Reorder Mode** to rearrange tracks and persist the updated `.m3u` playlist automatically.
-- **Stream URL Support & Live Titles:** Paste or add HTTP(S) stream URLs (`Ctrl+V` or the Add URL modal) with automatic live `media-title` updates from `mpv`.
-- **Hybrid Frame-Accurate Seeking:**
-  - Single taps on Left/Right arrow keys or Rewind/Forward buttons perform frame-accurate (`relative+exact`) jumps.
-  - Holding down arrow keys or seek buttons switches smoothly to keyframe (`relative`) scrubbing.
-  - Configurable seek intervals (Left-click, Right-click, and Arrow seek) persisted across sessions.
-- **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.
-
-### Screenshot
-
-<!-- <p>
-  <img src="screenshots/mpv-playlist-manager.png" alt="Video Playing" height="499" align="left" />
-  <img src="screenshots/mpv_with_modernz.png" alt="Video Playing" height="499" align="right" /> 
-</p>
-<br clear="all" /> -->
-
-
-
-
+---
 <p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p> 
 
+---
+## Features
 
+  - **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
+  - **Reuse the running mpv session:** Opening a media file with mpv forwards it to the existing managed player and keeps the manager's playlist in sync.
+  - **Drag-and-Drop Reordering & File Loading:**  Drag and drop local media files, folders, or `.m3u` / `.m3u8` playlists onto the window to replace or append to the playlist queue. Toggle **Reorder Mode** to rearrange tracks and persist the updated `.m3u` playlist automatically.
+  - **Stream URL Support & Live Titles:** Paste or add HTTP(S) stream URLs (`Ctrl+V` or the Add URL modal) with automatic live `media-title` updates from `mpv`.
+  - **Hybrid Frame-Accurate Seeking:** **Single taps** perform frame-accurate (`relative+exact`) jumps. **Press+Hold** switches smoothly to keyframe (`relative`) scrubbing. Configurable seek amount for left/right klick and arrow keys.
+  - **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.  
+  - **Non-Destructive Shuffle and 3State-Loop Modes:** No reordering of the playlist like mpv's buildin shuffle/unshuffle mode. Loop toggles `Off -> Loop File -> Loop Playlist --> Off`
+  - **Supported formats (when opening with mpv-playlist-manager):**
+    + **Video:**  mp4, mkv, avi, webm, mov, flv, wmv, m4v, ts, mts, m2ts, vob, ogv
+    + **Audio:**  mp3, flac, ogg, opus, m4a, wav, aac, wma, alac, aiff, ape, mka
+    + **Playlist:** m3u, m3u8
+    + **anything else:**  Open with mpv..., playlist manager will catch it  
+
+---   
 
 ## Requirements
 
-- **Linux** (Wayland or X11), or **Windows 10/11**
-- **[`mpv`](https://mpv.io)** and Python 3 on `PATH` when using the Lua integration
-- **Rust toolchain** (`cargo` / `rustc`) to build from source
+- **[`mpv`](https://mpv.io)**  
+- **[`mpv-playlist-manager.lua`](https://github.com/mekaya380/mpv-playlist-manager/blob/ee8fd99f41b153666f0468f92e7542debec5dd10/lua_scripts/mpv-playlist-manager.lua)**
 
-## Build & Install
 
-### Linux
+---
+
+
+## Grab a Build from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest) or Build from source 
 
 ```bash
 git clone https://github.com/mekaya380/mpv-playlist-manager.git
 cd mpv-playlist-manager
 cargo build --release
-sudo install -m 755 target/release/mpv-playlist-manager /usr/local/bin/mpv-playlist-manager
+```
+---
+
+## Installation
+
+1. **Disable Stock OSC**
+
+   - Add `osc=no` in your `mpv.conf`
+   - (OPTIONAL) Add `title-bar=no` in your `mpv.conf` for a clean look without the native window top bar
+
+2. **Copy Files**
+
+   - Place `modernz.lua` in your mpv `scripts` directory
+   - Place `modernz-icons.ttf` in your mpv `fonts` directory
+   - (OPTIONAL) Place `modernz-locale.json` in your mpv `script-opts` directory
+   - (OPTIONAL) Place `thumbfast.lua` in your mpv `scripts` directory
+
+3. **Locations for the Lua Scripts**
+
+```
+Linux:   ~/.config/mpv/
+Flatpak: ~/.var/app/io.mpv.Mpv/config/mpv
+Windows: C:/Users/%username%/AppData/Roaming/mpv/
+macOS:   ~/Library/Application Support/mpv/
 ```
 
-### Windows
+4. **Folder Structure** [[mpv manual](https://mpv.io/manual/master/#files)]
 
-Install [mpv](https://mpv.io/installation/) and Python 3, then build from PowerShell:
-
-```powershell
-git clone https://github.com/mekaya380/mpv-playlist-manager.git
-cd mpv-playlist-manager
-cargo build --release
+```
+📁 mpv/
+├── 📁 fonts/
+│   └── 📄 modernz-icons.ttf
+├── 📁 script-opts/
+│   ├── 📄 modernz.conf   (recommended)
+│   ├── 📄 thumbfast.conf (optional)
+│   ├── 📄 jumpskip.conf  (optional)
+│   └── 📄 (optional)
+└── 📁 scripts/
+    ├── 📄 mpv-playlist-manager.lua (mandatory)
+    ├── 📄 modernz.lua    (recommended)
+    ├── 📄 thumbfast.lua  (optional)
+    └── 📄 jumpskip.lua   (optional)
 ```
 
-The executable is `target\release\mpv-playlist-manager.exe`. Add its containing directory to `PATH`, or set the user environment variable `MPV_PLAYLIST_MANAGER_BIN` to the executable's full path. The Lua integration uses Windows named pipes for mpv and manager IPC.
+
+### Flatpak `mpv` (`io.mpv.Mpv`) Setup
+
+If you use the Flatpak version of `mpv` instead of a native package:
+
+1. **Allow Flatpak `mpv` to share `/tmp` IPC sockets with the host:**
+   ```bash
+   flatpak override --user --talk-name=org.freedesktop.Flatpak io.mpv.Mpv
+   ```
+
+2. **Create an `mpv` wrapper on your `PATH`** (e.g., `~/.local/bin/mpv`) so `mpv-playlist-manager` can launch Flatpak `mpv`:
+   ```bash
+   mkdir -p ~/.local/bin
+   cat << 'EOF' > ~/.local/bin/mpv
+   #!/usr/bin/env bash
+   exec flatpak run io.mpv.Mpv "\$@"
+   EOF
+   chmod +x ~/.local/bin/mpv
+   ```
+   *(Make sure `~/.local/bin` is in your `PATH`, and place `mpv-playlist-manager.lua` inside `~/.var/app/io.mpv.Mpv/config/mpv/scripts/`.)*
+
+```bash
+sudo tee /usr/local/bin/mpv > /dev/null << 'EOF'
+#!/usr/bin/env bash
+exec flatpak run io.mpv.Mpv "$@"
+EOF
+sudo chmod +x /usr/local/bin/mpv
+```
+
 
 ## `mpv` Scripts Setup
 
@@ -97,19 +145,6 @@ cp lua_scripts/ModernZ_v0.3.3_updated/modernz.conf ~/.config/mpv/script-opts/
 Pull requests targeting `main` automatically run Linux and Windows tests and builds. After this workflow is merged to the default branch, it can also be started from the Actions tab: select **Build Draft Linux and Windows Bundles**, provide the tag of an existing draft release, and it will attach both platform archives and SHA-256 checksums to that draft.
 
 
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Up` / `Down` / `PageUp` / `PageDown` | Move playlist selection |
-| `Enter` | Play selected item |
-| `Double-Click` | Play clicked item |
-| `Delete` | Remove selected item(s) |
-| `Esc` | Clear selection / close search or modal |
-| `Space` | Toggle Play / Pause |
-| `Left` / `Right` | Seek backward / forward (tap: frame-accurate, hold: smooth scrub) |
-| `Ctrl+F` | Toggle playlist search |
-| `Ctrl+V` | Open Paste URL prompt (when clipboard contains a URL) |
 
 
 ## License
