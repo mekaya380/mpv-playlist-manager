@@ -30,33 +30,37 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
 ## Installation
 
 * ### Linux
+  * Download Latest Linux Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
+  * If you use a **native mpv package**, run inside your extracted folder: <br> Installs **`binary, icon and .desktop`** file.
 
-  + Download Latest Linux Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
-  + If you use a **native mpv package**, run inside your extracted folder: <br> Installs **`binary, icon and .desktop`** file.
-  ```bash
-   chmod +x install.sh
-   ./install.sh
-  ```
-  + If you use the **mpv flatpak version**, make sure that it has permisson to talk to the host and read/write access to `/tmp`. And create an mpv **`wrapper`** if you don't already have one. 
-  ```bash
-  flatpak override --user --talk-name=org.freedesktop.Flatpak --filesystem=/tmp io.mpv.Mpv
-  ```
-  ```bash
-  sudo tee /usr/local/bin/mpv > /dev/null << 'EOF'
-  #!/bin/sh
-  exec flatpak run io.mpv.Mpv "$@"
-  EOF
-  sudo chmod 755 /usr/local/bin/mpv
-  ```
+    ```bash
+    chmod +x install.sh
+    ./install.sh
+    ```
+  * If you use the **mpv flatpak version**, make sure that it has the necessary permissons.  
 
-  + To **uninstall** mpv-playlist-manager, run the uninstall script:  
-  ```bash
-   chmod +x uninstall.sh
-   ./uninstall.sh
-  ```
+    ```bash
+    flatpak override --user --talk-name=org.freedesktop.Flatpak --filesystem=/tmp io.mpv.Mpv
+    ```
+    And create an mpv **`wrapper`** if you don't already have one.
+
+    ```bash
+    sudo tee /usr/local/bin/mpv > /dev/null << 'EOF'
+    #!/bin/sh
+    exec flatpak run io.mpv.Mpv "$@"
+    EOF
+    sudo chmod 755 /usr/local/bin/mpv
+    ```
+
+  * To **uninstall** mpv-playlist-manager, run the uninstall script:  
+    ```bash
+    chmod +x uninstall.sh
+    ./uninstall.sh
+    ```
 * ### macOS
-  + Download your latest macOS Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest), extract and install.
-  + I have never used macOS before nor do i have access to it, according to Google you have to run this command to clear the browser download quarantine flag once in the terminal. <br> **Please give me feedback, if this step is necesarry on MacOS!** 
+  * Download your latest macOS Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest), extract and install.
+  * I have never used macOS before nor do i have access to it, according to Google you have to run this command to clear the browser download quarantine flag once in the terminal. <br> **Please give me feedback, if this step is necesarry on MacOS!** 
+
     ```bash
     xattr -dr com.apple.quarantine mpv-playlist-manager
     sudo mv mpv-playlist-manager /usr/local/bin/
@@ -64,7 +68,7 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
   
 * ### Windows
   * Download Latest Windows Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
-  * Extract and copy the mpv-playlist-manager folder to your desired location and run `install_mpv-playlist-manager.bat`  If you move the Folder to another location, repeat this step.
+  * Extract and copy the mpv-playlist-manager folder to your desired location and run `install_mpv-playlist-manager.bat`  If you move the folder to another location, repeat this step.
   * Uninstall anytime via Settings -> Apps -> Installed Apps or run `uninstall_mpv-playlist-manager.bat` which will be created when you run the install script.
   * You must also ensure that mpv's PATH is in your environment variables. Copy `mpv_add_PATH.bat` and `mpv_remove_PATH.bat` where your `mpv.exe` is located and run them to add/remove PATH.  
 
