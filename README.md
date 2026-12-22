@@ -3,8 +3,20 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
 <br clear="left"/>
 
 
-<p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p> 
+<p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p>
 
+---
+
+> [!NOTE]
+  
+> ${\color{green}\textsf{NOTE!}}$  
+> ${\color{green}\textsf{Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed
+  use Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed use}}$  
+> Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed use
+$${\color{#0969DA}\textsf{Custom\ GitHub\ Blue\ Heading}}$$
+Build status: ${\color{green}\textsf{PASSING}}$ and ${\color{red}\textsf{2\ ERRORS}}$.
+
+---
 
 ## Features
 
