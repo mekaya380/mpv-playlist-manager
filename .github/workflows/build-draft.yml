@@ -58,13 +58,12 @@ jobs:
           TAG: ${{ inputs.tag_name || github.sha }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-linux-x86_64"
-          mkdir -p "release-assets/${PKG_NAME}/ui" "release-assets/${PKG_NAME}/lua_scripts"
-          cp target/release/mpv-playlist-manager "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          strip "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
-          cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
-          cp README.md mpv-playlist-manager.desktop install.sh install-flatpak.sh "release-assets/${PKG_NAME}/"
+          mkdir -p "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          cp target/release/mpv-playlist-manager "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          strip "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          cp assets/linux/mpv-playlist-manager.* "release-assets/${PKG_NAME}/mpv-playlist-manager/"
+          cp assets/linux/*.sh "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
 
       - name: Upload Linux bundle artifact
@@ -102,11 +101,9 @@ jobs:
           TAG: ${{ inputs.tag_name || github.sha }}
         run: |
           $pkg = "mpv-playlist-manager-$env:TAG-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path "release-assets/$pkg/ui", "release-assets/$pkg/lua_scripts" | Out-Null
-          Copy-Item "target/release/mpv-playlist-manager.exe" "release-assets/$pkg/"
-          Copy-Item "ui/mpv-playlist-manager.*" "release-assets/$pkg/ui/"
-          Copy-Item "lua_scripts/mpv-playlist-manager.lua" "release-assets/$pkg/lua_scripts/"
-          Copy-Item "README.md" "release-assets/$pkg/"
+          New-Item -ItemType Directory -Force -Path "release-assets/$pkg/mpv-playlist-manager" | Out-Null
+          Copy-Item "target/release/mpv-playlist-manager.exe" "release-assets/$pkg/mpv-playlist-manager/"
+          Copy-Item "assets/windows/*.bat" "release-assets/$pkg/mpv-playlist-manager/"
           Compress-Archive -Path "release-assets/$pkg/*" -DestinationPath "release-assets/$pkg.zip"
 
       - name: Upload Windows bundle artifact
@@ -156,14 +153,10 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-macos-${ARCH}"
-          mkdir -p "release-assets/${PKG_NAME}/ui" "release-assets/${PKG_NAME}/lua_scripts"
           cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
           strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
           codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          cp ui/mpv-playlist-manager.* "release-assets/${PKG_NAME}/ui/"
-          cp lua_scripts/mpv-playlist-manager.lua "release-assets/${PKG_NAME}/lua_scripts/"
-          cp README.md "release-assets/${PKG_NAME}/"
           tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
 
       - name: Upload macOS bundle artifact
