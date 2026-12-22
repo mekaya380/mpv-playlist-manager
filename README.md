@@ -32,12 +32,12 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
 * ### Linux
 
   + Download Latest Linux Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
-  + If you use a **native mpv package**, run inside your extracted folder: <br> Installs `binary, icon and .desktop` file.
+  + If you use a **native mpv package**, run inside your extracted folder: <br> Installs **`binary, icon and .desktop`** file.
   ```bash
    chmod +x install.sh
    ./install.sh
   ```
-  + **Flatpak Version**, make sure that it has permisson to talk to the host and read/write access to `/tmp`. <br> And create an mpv `wrapper` if you don't already have one. 
+  + If you use the **mpv flatpak version**, make sure that it has permisson to talk to the host and read/write access to `/tmp`. And create an mpv **`wrapper`** if you don't already have one. 
   ```bash
   flatpak override --user --talk-name=org.freedesktop.Flatpak --filesystem=/tmp io.mpv.Mpv
   ```
@@ -55,8 +55,8 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
    ./uninstall.sh
   ```
 * ### macOS
-  + Download your latest MacOS Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest), extract and install.
-  + I have never used MacOS before nor do i have access to it, according to Google you have to run this command to clear the browser download quarantine flag once in the terminal. **Please give me feedback, if this step is necesarry on MacOS!** No further steps needed the lua script covers all needed **PATH's**.
+  + Download your latest macOS Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest), extract and install.
+  + I have never used macOS before nor do i have access to it, according to Google you have to run this command to clear the browser download quarantine flag once in the terminal. <br> **Please give me feedback, if this step is necesarry on MacOS!** 
     ```bash
     xattr -dr com.apple.quarantine mpv-playlist-manager
     sudo mv mpv-playlist-manager /usr/local/bin/
