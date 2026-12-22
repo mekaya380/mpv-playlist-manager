@@ -5,12 +5,12 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
 
 
 ## Features
-
+  - **Build for:** Linux (Wayland/X11), macOS (aarch64/x86-64) and Windows. 
   - **Live `mpv` IPC Sync:** Connects to mpv over a Unix socket on Linux/macOS or a Windows named pipe to sync playback state, current track, elapsed/total duration, loop modes, and shuffle.
   - **Reuse the running mpv session:** Opening a media file with mpv forwards it to the existing managed player and keeps the manager's playlist in sync.
   - **Drag-and-Drop Reordering & File Loading:**  Drag and drop local media files, folders, or `.m3u` / `.m3u8` playlists onto the window to replace or append to the playlist queue. Toggle **Reorder Mode** to rearrange tracks and persist the updated `.m3u` playlist automatically.
   - **Stream URL Support & Live Titles:** Paste or add HTTP(S) stream URLs (`Ctrl+V` or the Add URL modal) with automatic live `media-title` updates from `mpv`.
-  - **Hybrid Frame-Accurate Seeking:** **Single taps** perform frame-accurate (`relative+exact`) jumps. **Press+Hold** switches smoothly to keyframe (`relative`) scrubbing. Configurable seek amount for left/right klick and arrow keys.
+  - **Hybrid Frame-Accurate Seeking:** **Single taps** perform frame-accurate (`relative+exact`) jumps. **Press+Hold** switches smoothly to keyframe (`relative`) scrubbing. Configurable `seek amount` for left/right click and arrow keys.
   - **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.  
   - **Non-Destructive Shuffle and 3State-Loop Modes:** No reordering of the playlist like mpv's buildin shuffle/unshuffle mode. Loop toggles `Off -> Loop File -> Loop Playlist --> Off`
   - **Supported formats (when opening with mpv-playlist-manager):**
@@ -23,17 +23,8 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
 ## Requirements
 
 - **[`mpv`](https://mpv.io)** (tested with v0.42) 
-- **[`mpv-playlist-manager.lua`](lua_scripts/mpv-playlist-manager.lua)** (installation see below)
+- **[`mpv-playlist-manager.lua`](lua_scripts/mpv-playlist-manager.lua)** (Installation see below)
 
----
-
-## Build from source 
-
-```bash
-git clone https://github.com/mekaya380/mpv-playlist-manager.git
-cd mpv-playlist-manager
-cargo build --release
-```
 ---
 
 ## Installation
@@ -41,17 +32,24 @@ cargo build --release
 * ### Linux
 
   + Download Latest Linux Version from [Releases](https://github.com/mekaya380/mpv-playlist-manager/releases/latest).
-  + If you use a **mpv native package**, run inside your extracted folder: 
+  + If you use a **native mpv package**, run inside your extracted folder: <br> Installs `binary, icon and .desktop` file.
   ```bash
    chmod +x install.sh
    ./install.sh
   ```
-  + If you use the **mpv Flatpak Version**, run this command inside your extracted folder. This ensures that io.mpv.Mpv and mpv-playlist-manager can cammunicate with each other.
+  + **Flatpak Version**, make sure that it has permisson to talk to the host and read/write access to `/tmp`. <br> And create an mpv `wrapper` if you don't already have one. 
   ```bash
-   chmod +x install-flatpak.sh
-   ./install-flatpak.sh
+  flatpak override --user --talk-name=org.freedesktop.Flatpak --filesystem=/tmp io.mpv.Mpv
   ```
-  + To **uninstall** mpv-playlist-manager, run inside your extracted folder:  
+  ```bash
+  sudo tee /usr/local/bin/mpv > /dev/null << 'EOF'
+  #!/bin/sh
+  exec flatpak run io.mpv.Mpv "$@"
+  EOF
+  sudo chmod 755 /usr/local/bin/mpv
+  ```
+
+  + To **uninstall** mpv-playlist-manager, run the uninstall script:  
   ```bash
    chmod +x uninstall.sh
    ./uninstall.sh
@@ -108,7 +106,7 @@ macOS:   ~/Library/Application Support/mpv/
 
 4. **Keybinds**
 
-New keybind options for `input.conf` / `modernz.conf` or `osc.conf` if you use stock mpv osc.
+New keybind options for `input.conf` / `modernz.conf` or `osc.conf` if you use stock mpv osc. <br> Some are already set in `modernz.conf`, change them as you prefer.
 
 ```
 New in modernz.lua:
