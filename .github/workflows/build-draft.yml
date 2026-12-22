@@ -153,7 +153,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           PKG_NAME="mpv-playlist-manager-${TAG}-macos-${ARCH}"
-          cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/"
           strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
           codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
           chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
