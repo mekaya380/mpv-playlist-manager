@@ -1,22 +1,8 @@
 # mpv-playlist-manager <img align="left" width="50" height="50" src="screenshots/logo.png" alt="Logo">
 A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](https://mpv.io) built with **Rust** and **Slint** (`1.19+`).
-<br clear="left"/>
-
 
 <p align="left"><img src="screenshots/mpv-playlist-manager.png" alt="Video Playing"/></p>
 
----
-
-> [!NOTE]
-  
-> ${\color{green}\textsf{NOTE!}}$  
-> ${\color{green}\textsf{Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed
-  use Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed use}}$  
-> Middle clicking performs the same function as `Shift+left mouse button`, allowing for one-handed use
-$${\color{#0969DA}\textsf{Custom\ GitHub\ Blue\ Heading}}$$
-Build status: ${\color{green}\textsf{PASSING}}$ and ${\color{red}\textsf{2\ ERRORS}}$.
-
----
 
 ## Features
 
@@ -127,19 +113,15 @@ New keybind options for `input.conf` / `modernz.conf` or `osc.conf` if you use s
 
 ```
 New in modernz.lua:
-#   script-message cycle-layout               # Cycle layout [default, compact, mini, seekbar]
+#  script-message cycle-layout               # Cycle layout [default,compact,mini,seekbar]
 
 New from mpv-playlist-manager-lua:
-#   script-message toggle-playlist-manager    # Toggle playlist-manager on/off
-#   script-message cycle-loop-3state          # Cycle Loop Off,File,Playlist
-#   script-message toggle-shuffle             # Toggle Shuffle on/off
-#   script-message shuffle-prev               # prev in new Shuffle mode
-#   script-message shuffle-next               # next in new Shuffle mode
+#  script-message toggle-playlist-manager    # Toggle playlist-manager on/off
+#  script-message cycle-loop-3state          # Cycle Loop Off,File,Playlist
+#  script-message toggle-shuffle             # Toggle Shuffle on/off
+#  script-message shuffle-prev               # prev in new Shuffle mode
+#  script-message shuffle-next               # next in new Shuffle mode
 ```
-
-
-
-
 
 ## License
 
