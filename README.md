@@ -14,17 +14,16 @@ A fast, keyboard- and mouse-friendly desktop playlist manager GUI for [`mpv`](ht
   - **Instant Playlist Search:** Press `Ctrl+F` to filter tracks in real time without losing playback position.  
   - **Non-Destructive Shuffle and 3State-Loop Modes:** No reordering of the playlist like mpv's buildin shuffle/unshuffle mode. Loop toggles `Off -> Loop File -> Loop Playlist --> Off`
   - **Supported formats (when opening with mpv-playlist-manager):**
-    + **Video:**  mp4, mkv, avi, webm, mov, flv, wmv, m4v, ts, mts, m2ts, vob, ogv
-    + **Audio:**  mp3, flac, ogg, opus, m4a, wav, aac, wma, alac, aiff, ape, mka
-    + **Playlist:** m3u, m3u8
-    + **anything else:**  Open with mpv..., playlist manager will catch it  
+    + Video:  `mp4, mkv, avi, webm, mov, flv, wmv, m4v, ts, mts, m2ts, vob, ogv`
+    + Audio:  `mp3, flac, ogg, opus, m4a, wav, aac, wma, alac, aiff, ape, mka`
+    + Playlist: `m3u, m3u8`
 
 ---
 
 ## Requirements
 
 - **[`mpv`](https://mpv.io)** (tested with v0.42) 
-- **[`mpv-playlist-manager.lua`](https://github.com/mekaya380/mpv-playlist-manager/blob/ee8fd99f41b153666f0468f92e7542debec5dd10/lua_scripts/mpv-playlist-manager.lua)** (installation see below)
+- **[`mpv-playlist-manager.lua`](lua_scripts/mpv-playlist-manager.lua)** (installation see below)
 
 ---
 
