@@ -2,9 +2,6 @@ name: Build Draft Linux, Windows, and macOS Bundles
 run-name: Build ${{ inputs.tag_name }} (${{ github.ref_name }})
 
 on:
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       tag_name:
