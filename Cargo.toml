@@ -12,7 +12,11 @@ directories = "6.0"
 interprocess = "2.4"
 slint = { version = "1.19", default-features = false, features = [
     "std",
+    "unstable-winit-030",
     "backend-winit",
+    "backend-winit-x11",
+    "backend-winit-wayland",
+    "renderer-femtovg",
     "renderer-software",
     "compat-1-2"
 ] }
@@ -38,3 +42,4 @@ winres = "0.1"
 
 [profile.release]
 strip = true
+

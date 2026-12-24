@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 slint::include_modules!();
 
 type SharedItems = Rc<RefCell<Vec<MediaItem>>>;
+type SharedMediaModel = Rc<VecModel<MediaItem>>;
 type SharedActivePath = Rc<RefCell<Option<String>>>;
 type SharedFlag = Arc<AtomicBool>;
 type SharedIgnoreUntil = Arc<Mutex<Option<Instant>>>;
@@ -748,8 +749,24 @@ fn to_media_items(raw: Vec<RawEntry>) -> Vec<MediaItem> {
         .collect()
 }
 
+fn update_max_item_width(ui: &AppWindow, items: &[MediaItem]) {
+    let font_px = ui.get_playlist_font_size();
+    let max_chars = items
+        .iter()
+        .map(|it| it.title.chars().count())
+        .max()
+        .unwrap_or(0) as f32;
+    let estimated_px = if max_chars == 0.0 {
+        0.0
+    } else {
+        (max_chars + 3.0) * (font_px * 0.56) + 36.0
+    };
+    ui.set_max_item_width(estimated_px);
+}
+
 fn apply_filter(
     ui: &AppWindow,
+    media_model: &SharedMediaModel,
     all_items: &[MediaItem],
     query: &str,
     active_path: Option<&str>,
@@ -765,6 +782,7 @@ fn apply_filter(
             .cloned()
             .collect()
     };
+
     let prev_idx = ui.get_current_index();
     let new_idx = active_path
         .and_then(|ap| {
@@ -780,11 +798,46 @@ fn apply_filter(
         })
         .map(|i| i as i32)
         .unwrap_or(-1);
-    let model = Rc::new(VecModel::from(filtered));
-    ui.set_media_list(ModelRc::from(model));
+
+    update_max_item_width(ui, &filtered);
+
+    // Update the persistent VecModel in-place instead of replacing `media_list`
+    let old_len = media_model.row_count();
+    let new_len = filtered.len();
+    let common = old_len.min(new_len);
+
+    for i in 0..common {
+        if media_model.row_data(i).as_ref() != Some(&filtered[i]) {
+            media_model.set_row_data(i, filtered[i].clone());
+        }
+    }
+    if new_len > old_len {
+        for item in filtered.into_iter().skip(old_len) {
+            media_model.push(item);
+        }
+    } else if old_len > new_len {
+        for i in (new_len..old_len).rev() {
+            media_model.remove(i);
+        }
+    }
+
     ui.set_current_index(new_idx);
     if scroll_to_active && q.is_empty() && new_idx >= 0 {
         ui.invoke_scroll_to_current();
+    }
+}
+
+/// Syncs only the `selected` flag on existing visible rows without touching list structure.
+fn sync_selection_to_model(media_model: &SharedMediaModel, all_items: &[MediaItem], query: &str) {
+    let full_indices = visible_to_full_indices(all_items, query);
+    for (vis_idx, &full_idx) in full_indices.iter().enumerate() {
+        if let Some(mut row) = media_model.row_data(vis_idx) {
+            let want_selected = all_items[full_idx].selected;
+            if row.selected != want_selected {
+                row.selected = want_selected;
+                media_model.set_row_data(vis_idx, row);
+            }
+        }
     }
 }
 
@@ -849,6 +902,7 @@ fn spawn_mpv_with_playlist(start_idx: i32) {
 
 fn load_playlist_and_play(
     ui: &AppWindow,
+    media_model: &SharedMediaModel,
     start_idx: i32,
     active_path: &SharedActivePath,
     ignore_until: &SharedIgnoreUntil,
@@ -890,6 +944,7 @@ fn load_playlist_and_play(
     if need_observer {
         let obs_timer = attach_mpv_observer(
             ui.as_weak(),
+            media_model.clone(),
             all_items.clone(),
             active_path.clone(),
             ignore_until.clone(),
@@ -925,6 +980,7 @@ fn load_playlist_and_play(
 
 fn append_raw_items(
     ui: &AppWindow,
+    media_model: &SharedMediaModel,
     raw_items: Vec<RawEntry>,
     all_items: &SharedItems,
     active_path: &SharedActivePath,
@@ -947,6 +1003,7 @@ fn append_raw_items(
         let full_borrow = all_items.borrow();
         apply_filter(
             ui,
+            media_model,
             &full_borrow,
             current_query.as_str(),
             current_active.as_deref(),
@@ -958,6 +1015,7 @@ fn append_raw_items(
         //if was_empty {    // <-- dont start play when nothing is playing
         load_playlist_and_play(
             ui,
+            media_model,
             0,
             active_path,
             ignore_until,
@@ -992,6 +1050,7 @@ fn append_raw_items(
 
 fn replace_all_items(
     ui: &AppWindow,
+    media_model: &SharedMediaModel,
     raw_items: Vec<RawEntry>,
     folder_label: &str,
     all_items: &SharedItems,
@@ -1009,7 +1068,7 @@ fn replace_all_items(
     }
     {
         let full_borrow = all_items.borrow();
-        apply_filter(ui, &full_borrow, "", None, false);
+        apply_filter(ui, media_model, &full_borrow, "", None, false);
         let full_entries: Vec<RawEntry> = full_borrow
             .iter()
             .map(|m| (m.title.to_string(), m.path.to_string()))
@@ -1019,6 +1078,7 @@ fn replace_all_items(
     if auto_play {
         load_playlist_and_play(
             ui,
+            media_model,
             0,
             active_path,
             ignore_until,
@@ -1150,6 +1210,7 @@ fn start_control_socket(
 }
 fn attach_mpv_observer(
     ui_weak: slint::Weak<AppWindow>,
+    media_model: SharedMediaModel,
     all_items: SharedItems,
     active_path: SharedActivePath,
     ignore_until: SharedIgnoreUntil,
@@ -1159,6 +1220,7 @@ fn attach_mpv_observer(
     let (title_tx, title_rx) = mpsc::channel::<String>();
     let ui_weak_timer = ui_weak.clone();
     let all_for_timer = all_items.clone();
+    let model_for_timer = media_model.clone();
     let active_for_timer = active_path.clone();
     let ignore_for_timer = ignore_until.clone();
     let timer = slint::Timer::default();
@@ -1199,7 +1261,14 @@ fn attach_mpv_observer(
                         ui.set_current_folder(SharedString::from(folder_label));
                     }
                     let full_borrow = all_for_timer.borrow();
-                    apply_filter(&ui, &full_borrow, "", active.as_deref(), false);
+                    apply_filter(
+                        &ui,
+                        &model_for_timer,
+                        &full_borrow,
+                        "",
+                        active.as_deref(),
+                        false,
+                    );
                 }
             }
             while let Ok(mpv_pos) = pos_rx.try_recv() {
@@ -1265,7 +1334,14 @@ fn attach_mpv_observer(
                         if updated {
                             let q = ui.get_search_query();
                             let full_borrow = all_for_timer.borrow();
-                            apply_filter(&ui, &full_borrow, q.as_str(), Some(act), false);
+                            apply_filter(
+                                &ui,
+                                &model_for_timer,
+                                &full_borrow,
+                                q.as_str(),
+                                Some(act),
+                                false,
+                            );
                             ui.set_current_index(prev_idx);
                             let entries_to_save: Vec<RawEntry> = full_borrow
                                 .iter()
@@ -1307,6 +1383,8 @@ fn attach_mpv_observer(
                 );
                 let _ = stream.flush();
                 let reader = BufReader::new(stream);
+                let mut last_secs: u64 = u64::MAX;
+                let mut last_pct_at = Instant::now() - Duration::from_secs(1);
                 for line in reader.lines().map_while(Result::ok) {
                     let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else {
                         continue;
@@ -1335,22 +1413,33 @@ fn attach_mpv_observer(
                         }
                     } else if name == "percent-pos" {
                         if let Some(pct) = data.and_then(|v| v.as_f64()) {
-                            let ui_clone = ui_weak.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = ui_clone.upgrade() {
-                                    ui.set_progress_percent(pct as f32);
-                                }
-                            });
+                            if last_pct_at.elapsed() >= Duration::from_millis(100) {
+                                last_pct_at = Instant::now();
+                                let ui_clone = ui_weak.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_clone.upgrade() {
+                                        ui.set_progress_percent(pct as f32);
+                                    }
+                                });
+                            }
                         }
                     } else if name == "time-pos" {
                         if let Some(secs) = data.and_then(|v| v.as_f64()) {
-                            let formatted = format_seconds(secs);
-                            let ui_clone = ui_weak.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = ui_clone.upgrade() {
-                                    ui.set_elapsed_time(SharedString::from(formatted));
-                                }
-                            });
+                            let whole_secs = if secs.is_finite() && secs >= 0.0 {
+                                secs.floor() as u64
+                            } else {
+                                0
+                            };
+                            if whole_secs != last_secs {
+                                last_secs = whole_secs;
+                                let formatted = format_seconds(secs);
+                                let ui_clone = ui_weak.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_clone.upgrade() {
+                                        ui.set_elapsed_time(SharedString::from(formatted));
+                                    }
+                                });
+                            }
                         }
                     } else if name == "duration" {
                         if let Some(secs) = data.and_then(|v| v.as_f64()) {
@@ -1560,18 +1649,31 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     let _startup_lock = acquire_windows_startup_lock();
 
+    let _ = slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("femtovg".into())
+        .select();
+
     let ui = AppWindow::new()?;
+    let media_model: SharedMediaModel = Rc::new(VecModel::default());
+    ui.set_media_list(ModelRc::from(media_model.clone()));
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     if let Some(saved_px) = load_saved_font_size() {
         ui.set_playlist_font_size(saved_px);
     }
 
-    ui.on_font_size_changed(|px| {
+    let all_items: SharedItems = Rc::new(RefCell::new(Vec::new()));
+    let ui_weak_font = ui.as_weak();
+    let all_font = all_items.clone();
+    ui.on_font_size_changed(move |px| {
         let path = font_size_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(path, format!("{:.0}\n", px.clamp(11.0, 28.0)));
+        if let Some(ui) = ui_weak_font.upgrade() {
+            update_max_item_width(&ui, &all_font.borrow());
+        }
     });
 
     let (left_seek, right_seek, arrow_seek) = load_seek_settings();
@@ -1652,7 +1754,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     #[cfg(not(windows))]
     let initial_batch_paths: Vec<PathBuf> = Vec::new();
-    let all_items: SharedItems = Rc::new(RefCell::new(Vec::new()));
     let active_path: SharedActivePath = Rc::new(RefCell::new(None));
     let ignore_self_loadlist: SharedIgnoreUntil = Arc::new(Mutex::new(None));
     let observer_started: SharedFlag = Arc::new(AtomicBool::new(false));
@@ -1689,12 +1790,20 @@ fn main() -> Result<(), slint::PlatformError> {
             *all_items.borrow_mut() = items;
             let current_active = active_path.borrow().clone();
             let full_borrow = all_items.borrow();
-            apply_filter(&ui, &full_borrow, "", current_active.as_deref(), false);
+            apply_filter(
+                &ui,
+                &media_model,
+                &full_borrow,
+                "",
+                current_active.as_deref(),
+                false,
+            );
             drop(full_borrow);
         }
         observer_started.store(true, Ordering::SeqCst);
         kept_timers.borrow_mut().push(attach_mpv_observer(
             ui.as_weak(),
+            media_model.clone(),
             all_items.clone(),
             active_path.clone(),
             ignore_self_loadlist.clone(),
@@ -1732,12 +1841,20 @@ fn main() -> Result<(), slint::PlatformError> {
             *all_items.borrow_mut() = items;
             let current_active = active_path.borrow().clone();
             let full_borrow = all_items.borrow();
-            apply_filter(&ui, &full_borrow, "", current_active.as_deref(), false);
+            apply_filter(
+                &ui,
+                &media_model,
+                &full_borrow,
+                "",
+                current_active.as_deref(),
+                false,
+            );
             drop(full_borrow);
 
             observer_started.store(true, Ordering::SeqCst);
             kept_timers.borrow_mut().push(attach_mpv_observer(
                 ui.as_weak(),
+                media_model.clone(),
                 all_items.clone(),
                 active_path.clone(),
                 ignore_self_loadlist.clone(),
@@ -1754,6 +1871,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 collect_entries_from_paths(&paths, true);
             replace_all_items(
                 &ui,
+                &media_model,
                 raw_items,
                 &folder_label,
                 &all_items,
@@ -1775,11 +1893,12 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         *all_items.borrow_mut() = to_media_items(raw_items);
         let full_borrow = all_items.borrow();
-        apply_filter(&ui, &full_borrow, "", None, false);
+        apply_filter(&ui, &media_model, &full_borrow, "", None, false);
     }
 
     // Search bar filter
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     ui.on_search_changed(move |query| {
@@ -1788,6 +1907,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let full_borrow = all_clone.borrow();
             apply_filter(
                 &ui,
+                &model_clone,
                 &full_borrow,
                 query.as_str(),
                 current_active.as_deref(),
@@ -1797,6 +1917,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Play clicked row
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
     let obs_clone = observer_started.clone();
@@ -1805,6 +1926,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(ui) = ui_weak.upgrade() {
             load_playlist_and_play(
                 &ui,
+                &model_clone,
                 idx,
                 &active_clone,
                 &ignore_clone,
@@ -1861,7 +1983,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Select single row via keyboard (Up / Down / PageUp / PageDown)
     let ui_weak = ui.as_weak();
     let all_clone = all_items.clone();
-    let active_clone = active_path.clone();
+    let model_clone = media_model.clone();
     ui.on_select_single(move |visible_idx| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let q = ui.get_search_query();
@@ -1878,18 +2000,16 @@ fn main() -> Result<(), slint::PlatformError> {
                     sel_count += 1;
                 }
             }
+            sync_selection_to_model(&model_clone, &full, q.as_str());
         }
         ui.set_selected_count(sel_count);
         ui.set_last_selected_index(visible_idx);
-        let act = active_clone.borrow().clone();
-        let full_borrow = all_clone.borrow();
-        apply_filter(&ui, &full_borrow, q.as_str(), act.as_deref(), false);
     });
 
     // Select single row for context menu
     let ui_weak = ui.as_weak();
     let all_clone = all_items.clone();
-    let active_clone = active_path.clone();
+    let model_clone = media_model.clone();
     ui.on_select_for_context(move |visible_idx| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let q = ui.get_search_query();
@@ -1906,46 +2026,16 @@ fn main() -> Result<(), slint::PlatformError> {
                     sel_count += 1;
                 }
             }
+            sync_selection_to_model(&model_clone, &full, q.as_str());
         }
         ui.set_selected_count(sel_count);
         ui.set_last_selected_index(visible_idx);
-        let act = active_clone.borrow().clone();
-        let full_borrow = all_clone.borrow();
-        apply_filter(&ui, &full_borrow, q.as_str(), act.as_deref(), false);
-    });
-
-    // Select single row via keyboard (Up / Down / PageUp / PageDown)
-    let ui_weak = ui.as_weak();
-    let all_clone = all_items.clone();
-    let active_clone = active_path.clone();
-    ui.on_select_single(move |visible_idx| {
-        let Some(ui) = ui_weak.upgrade() else { return };
-        let q = ui.get_search_query();
-        let mut sel_count = 0i32;
-        {
-            let mut full = all_clone.borrow_mut();
-            let full_indices = visible_to_full_indices(&full, q.as_str());
-            let Some(&target_full_idx) = full_indices.get(visible_idx as usize) else {
-                return;
-            };
-            for (i, item) in full.iter_mut().enumerate() {
-                item.selected = i == target_full_idx;
-                if item.selected {
-                    sel_count += 1;
-                }
-            }
-        }
-        ui.set_selected_count(sel_count);
-        ui.set_last_selected_index(visible_idx);
-        let act = active_clone.borrow().clone();
-        let full_borrow = all_clone.borrow();
-        apply_filter(&ui, &full_borrow, q.as_str(), act.as_deref(), false);
     });
 
     // Toggle selection on Ctrl+Click or Shift+Click (range select)
     let ui_weak = ui.as_weak();
     let all_clone = all_items.clone();
-    let active_clone = active_path.clone();
+    let model_clone = media_model.clone();
     ui.on_toggle_select(move |visible_idx, is_shift| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let q = ui.get_search_query();
@@ -1982,43 +2072,40 @@ fn main() -> Result<(), slint::PlatformError> {
                     full[target_idx].selected = !full[target_idx].selected;
                 }
             }
+            sync_selection_to_model(&model_clone, &full, q.as_str());
             full.iter().filter(|it| it.selected).count() as i32
         };
         ui.set_selected_count(sel_count);
-        let act = active_clone.borrow().clone();
-        let full_borrow = all_clone.borrow();
-        apply_filter(&ui, &full_borrow, q.as_str(), act.as_deref(), false);
     });
 
     // Clear all selected rows
     let ui_weak = ui.as_weak();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
+    let model_clone = media_model.clone();
     ui.on_clear_selection(move || {
         let Some(ui) = ui_weak.upgrade() else { return };
+        let q = ui.get_search_query();
         {
             let mut full = all_clone.borrow_mut();
             for item in full.iter_mut() {
                 item.selected = false;
             }
+            sync_selection_to_model(&model_clone, &full, q.as_str());
         }
         ui.set_selected_count(0);
         ui.set_last_selected_index(-1);
-        let q = ui.get_search_query();
         let prev_idx = ui.get_current_index();
         let full_borrow = all_clone.borrow();
-        let act = if prev_idx >= 0 && (prev_idx as usize) < full_borrow.len() {
+        if prev_idx >= 0 && (prev_idx as usize) < full_borrow.len() {
             let p = full_borrow[prev_idx as usize].path.to_string();
-            *active_clone.borrow_mut() = Some(p.clone());
-            Some(p)
-        } else {
-            active_clone.borrow().clone()
-        };
-        apply_filter(&ui, &full_borrow, &q, act.as_deref(), false);
+            *active_clone.borrow_mut() = Some(p);
+        }
     });
 
     // Remove all selected items from Media Launcher AND mpv's active playlist
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
@@ -2056,7 +2143,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let q = ui.get_search_query();
         let act = active_clone.borrow().clone();
         let full_borrow = all_clone.borrow();
-        apply_filter(&ui, &full_borrow, q.as_str(), act.as_deref(), false);
+        apply_filter(
+            &ui,
+            &model_clone,
+            &full_borrow,
+            q.as_str(),
+            act.as_deref(),
+            false,
+        );
 
         let entries_to_save: Vec<RawEntry> = full_borrow
             .iter()
@@ -2079,6 +2173,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Reorder mode: -2 = Top, -1 = Up, 1 = Down, 2 = Bottom (supports single & multi-selection)
     let ui_weak_move = ui.as_weak();
+    let model_clone = media_model.clone();
     let all_move = all_items.clone();
     let active_move = active_path.clone();
     ui.on_move_selected(move |dir| {
@@ -2129,7 +2224,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
 
         let act = active_move.borrow().clone();
-        apply_filter(&ui, &full, "", act.as_deref(), false);
+        apply_filter(&ui, &model_clone, &full, "", act.as_deref(), false);
     });
 
     // Save reordered playlist to disk and sync to running mpv when exiting Reorder Mode
@@ -2217,6 +2312,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Next video
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
     let obs_clone = observer_started.clone();
@@ -2230,6 +2326,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if curr == -1 && count > 0 {
                 load_playlist_and_play(
                     &ui,
+                    &model_clone,
                     0,
                     &active_clone,
                     &ignore_clone,
@@ -2260,6 +2357,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Open File(s) or .m3u Playlist picker
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
@@ -2291,6 +2389,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
         });
+        let model_clone = model_clone.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -2300,6 +2399,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(ui) = ui_weak_poll.upgrade() {
                         replace_all_items(
                             &ui,
+                            &model_clone,
                             raw_items,
                             &folder_label,
                             &all_clone,
@@ -2316,6 +2416,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Open Folder picker
     let ui_weak = ui.as_weak();
+    let model_outer = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
@@ -2340,6 +2441,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = tx.send((raw_items, folder_str));
             }
         });
+        let model_clone = model_outer.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -2349,6 +2451,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(ui) = ui_weak_poll.upgrade() {
                         replace_all_items(
                             &ui,
+                            &model_clone,
                             raw_items,
                             &folder_str,
                             &all_clone,
@@ -2365,6 +2468,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Append File(s) or .m3u Playlist
     let ui_weak = ui.as_weak();
+    let model_outer = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
@@ -2396,6 +2500,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
         });
+        let model_clone = model_outer.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -2405,6 +2510,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(ui) = ui_weak_poll.upgrade() {
                         append_raw_items(
                             &ui,
+                            &model_clone,
                             raw_items,
                             &all_clone,
                             &active_clone,
@@ -2419,6 +2525,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Append Folder
     let ui_weak = ui.as_weak();
+    let model_outer = media_model.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
@@ -2444,6 +2551,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
         });
+        let model_clone = model_outer.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -2453,6 +2561,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(ui) = ui_weak_poll.upgrade() {
                         append_raw_items(
                             &ui,
+                            &model_clone,
                             raw_items,
                             &all_clone,
                             &active_clone,
@@ -2509,6 +2618,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let pending_clone = pending_drop_paths.clone();
     let all_clone = all_items.clone();
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let active_clone = active_path.clone();
     let ignore_clone = ignore_self_loadlist.clone();
     let obs_clone = observer_started.clone();
@@ -2524,6 +2634,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         replace_all_items(
             &ui,
+            &model_clone,
             raw_items,
             &folder_label,
             &all_clone,
@@ -2534,6 +2645,7 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     });
     let ui_weak = ui.as_weak();
+    let model_clone = media_model.clone();
     let pending_clone = pending_drop_paths.clone();
     let all_clone = all_items.clone();
     let active_clone = active_path.clone();
@@ -2554,6 +2666,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         append_raw_items(
             &ui,
+            &model_clone,
             raw_items,
             &all_clone,
             &active_clone,
@@ -2660,6 +2773,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Menu -> Open URL... / Append URL...
     let ui_weak_url = ui.as_weak();
+    let model_clone = media_model.clone();
     let all_url = all_items.clone();
     let active_url = active_path.clone();
     let ignore_url = ignore_self_loadlist.clone();
@@ -2679,10 +2793,19 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         let entries = vec![(url.clone(), url)];
         if is_append {
-            append_raw_items(&ui, entries, &all_url, &active_url, &ignore_url, &obs_url);
+            append_raw_items(
+                &ui,
+                &model_clone,
+                entries,
+                &all_url,
+                &active_url,
+                &ignore_url,
+                &obs_url,
+            );
         } else {
             replace_all_items(
                 &ui,
+                &model_clone,
                 entries,
                 "",
                 &all_url,
@@ -2710,6 +2833,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if auto_play_first {
         load_playlist_and_play(
             &ui,
+            &media_model,
             0,
             &active_path,
             &ignore_self_loadlist,
