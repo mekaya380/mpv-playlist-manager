@@ -290,6 +290,7 @@ export component AppWindow inherits Window {
 
     // State pushed from Rust (`src/main.rs`) every poll tick or playlist update
     in property <[MediaItem]> media-list;
+    in property <length> max-item-width: 0px;
     in property <string> current-folder;
     in property <string> app-version: "0.1.0";
     in-out property <bool> show-context-menu: false;
@@ -773,7 +774,7 @@ export component AppWindow inherits Window {
 
             // Playlist container (`clip: true` keeps scrolled rows inside rounded bounds)
             Rectangle {
-//                 clip: true;
+                clip: true;
 //                 z: 2;
 //                 background: #121215;
 //                 border-radius: 8px;
@@ -793,15 +794,22 @@ export component AppWindow inherits Window {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         for item[idx] in root.media-list: Rectangle {
-                            width: max(list.visible-width, row-layout.preferred-width);
+                            width: max(parent.width, root.max-item-width);
                             height: root.playlist-font-size + 21px;
-                        //height: 30px;
-                        border-radius: 6px;
-                            border-width: item.selected ? 2px : 0px;
-                            border-color: #FF8232;
-                            background: idx == root.current-index ? #3f3f46
-                                : (item.selected ? #3b2a1e
-                                : (touch.has-hover ? #27272a : #1f1f23));
+                           // background: transparent;
+
+                            // Visual selection card pinned to the visible viewport width
+                            Rectangle {
+                                x: -list.content-x;
+                                width: list.visible-width;
+                                height: 100%;
+                                border-radius: 6px;
+                                border-width: 2px;
+                                border-color: item.selected ? #FF8232 : transparent;
+                                background: idx == root.current-index ? #3f3f46
+                                    : (item.selected ? #3b2a1e
+                                    : (touch.has-hover ? #27272a : #1f1f23));
+                            }
 
                             row-layout := HorizontalLayout {
                                 padding-left: 12px;
@@ -811,8 +819,7 @@ export component AppWindow inherits Window {
                                     text: (idx == root.current-index ? "▶  " : "") + item.title;
                                     color: idx == root.current-index ? #FF8232 : #e4e4e7;
                                     font-size: root.playlist-font-size;
-                                //font-size: 16px;
-                                font-weight: idx == root.current-index ? 700 : 400;
+                                    font-weight: idx == root.current-index ? 700 : 400;
                                     vertical-alignment: center;
                                 }
                             }
@@ -1099,8 +1106,8 @@ export component AppWindow inherits Window {
 //                 border-radius: 1px;
 //                 border-width: 1px;
 //                 border-color: #FF8232;
-//                 height: 36px;
-//                 width: 100%;
+                height: 36px;
+                width: 100%;
 
                 HorizontalLayout {
                     alignment: start;
