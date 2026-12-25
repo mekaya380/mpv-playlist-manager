@@ -1165,6 +1165,7 @@ fn start_control_socket(
                     }
                 }
             }
+        }
     );
 
     if let Ok(listener) = ipc::bind_control_listener() {
