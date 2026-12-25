@@ -1,0 +1,52 @@
+name: Build Artifacts (Windows)
+run-name: Build Artifacts Windows (${{ github.ref_name }})
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  build-windows:
+    name: Build Windows bundle
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-latest-v1
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows archive
+        shell: pwsh
+        run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $pkg = "mpv-playlist-manager-$shortSha-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "release-assets/$pkg/mpv-playlist-manager" | Out-Null
+          Copy-Item "target/release/mpv-playlist-manager.exe" "release-assets/$pkg/mpv-playlist-manager/"
+          Copy-Item "assets/windows/*.bat" "release-assets/$pkg/mpv-playlist-manager/"
+          Compress-Archive -Path "release-assets/$pkg/*" -DestinationPath "release-assets/$pkg.zip"
+
+      - name: Upload Windows bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: release-assets/*.zip
+          retention-days: 14
+          if-no-files-found: error
+
+
