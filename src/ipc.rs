@@ -71,7 +71,7 @@ pub fn connect_control() -> io::Result<IpcStream> {
     #[cfg(windows)]
     {
         let mut last_err = None;
-        for _ in 0..100 {
+        for _ in 0..250 {
             match connect(control_endpoint()) {
                 Ok(stream) => return Ok(stream),
                 Err(err) => {

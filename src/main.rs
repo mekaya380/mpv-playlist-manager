@@ -1109,6 +1109,7 @@ fn start_control_socket(
     initial_paths: Vec<PathBuf>,
 ) -> slint::Timer {
     let _ = ipc::remove_control_endpoint();
+    let listener = ipc::bind_control_listener();
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
@@ -1134,7 +1135,7 @@ fn start_control_socket(
                 let mut b = batch_for_timer.borrow_mut();
                 if !b.0.is_empty()
                     && b.1
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(450))
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(1300))
                 {
                     b.1 = None;
                     Some(std::mem::take(&mut b.0))
@@ -1147,21 +1148,28 @@ fn start_control_socket(
                 if let Some(ui) = ui_weak_poll.upgrade() {
                     vis_for_open.store(true, Ordering::SeqCst);
                     show_and_focus_window(&ui);
-                    let count = paths.len() as i32;
-                    *pending_drop_paths.borrow_mut() = paths;
-                    let is_empty = all_items.borrow().is_empty();
-                    if is_empty {
-                        ui.invoke_drop_replace();
+                    if ui.get_show_drop_prompt() {
+                        // Prompt is already visible: merge into the existing batch
+                        let mut pending = pending_drop_paths.borrow_mut();
+                        pending.extend(paths);
+                        ui.set_dropped_count(pending.len() as i32);
                     } else {
-                        ui.set_dropped_count(count);
-                        ui.set_show_drop_prompt(true);
+                        let count = paths.len() as i32;
+                        *pending_drop_paths.borrow_mut() = paths;
+                        let is_empty = all_items.borrow().is_empty();
+                        if is_empty {
+                            ui.invoke_drop_replace();
+                        } else {
+                            ui.set_dropped_count(count);
+                            ui.set_show_drop_prompt(true);
+                        }
                     }
                 }
             }
-        },
+        }
     );
 
-    if let Ok(listener) = ipc::bind_control_listener() {
+    if let Ok(listener) = listener {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let reader = BufReader::new(stream);

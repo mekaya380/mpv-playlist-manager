@@ -56,6 +56,18 @@ end
 local utils = require("mp.utils")
 local is_primary_mpv = ((mp.get_property("input-ipc-server") or "") == SOCKET_PATH)
 
+local function sleep_ms(ms)
+    if IS_WINDOWS then
+        mp.command_native({
+            name = "subprocess",
+            args = { "powershell", "-NoProfile", "-Command", "Start-Sleep -Milliseconds " .. ms },
+            playback_only = false,
+        })
+    else
+        os.execute(string.format("sleep %.3f", ms / 1000))
+    end
+end
+
 -- Reuse an existing managed mpv session for files opened externally.
 mp.add_hook("on_load", 50, function()
     if is_primary_mpv then
@@ -90,21 +102,39 @@ mp.add_hook("on_load", 50, function()
         end
     end
 
-    if #files > 0 then
-        local res = mp.command_native({
-            name = "subprocess",
-            args = manager_args("--forward-file", unpack(files)),
-            playback_only = false,
-        })
+    -- Atomic lockfile election so simultaneous Windows Explorer spawns don't race
+    local tmp_dir = os.getenv("TEMP") or os.getenv("TMP") or "/tmp"
+    local lock_path = utils.join_path(tmp_dir, "mpv-launcher-election.lock")
+    local lock_file = io.open(lock_path, "wx")
 
-        if res and res.status == 0 then
-            mp.command("quit")
-            return
+    if not lock_file then
+        -- Another mpv instance won the election: wait for it to bind the IPC pipe, then forward & quit
+        if #files > 0 then
+            for _ = 1, 20 do
+                local res = mp.command_native({
+                    name = "subprocess",
+                    args = manager_args("--forward-file", unpack(files)),
+                    playback_only = false,
+                })
+                if res and res.status == 0 then
+                    mp.command("quit")
+                    return
+                end
+                sleep_ms(80)
+            end
         end
     end
 
+    -- We won the election (or no other mpv is active): become the single primary mpv instance
     mp.set_property("input-ipc-server", SOCKET_PATH)
     is_primary_mpv = true
+
+    if lock_file then
+        lock_file:close()
+        mp.add_timeout(2.0, function()
+            os.remove(lock_path)
+        end)
+    end
 end)
 
 
