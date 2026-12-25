@@ -1649,6 +1649,12 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     let _startup_lock = acquire_windows_startup_lock();
 
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("MPV_PM_WAYLAND").is_none_or(|v| v == "0") {
+        std::env::remove_var("WAYLAND_DISPLAY");
+        std::env::set_var("XDG_SESSION_TYPE", "x11");
+    }
+
     let _ = slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("femtovg".into())
