@@ -804,22 +804,27 @@ fn apply_filter(
     // Update the persistent VecModel in-place instead of replacing `media_list`
     let old_len = media_model.row_count();
     let new_len = filtered.len();
-    let common = old_len.min(new_len);
 
-    for i in 0..common {
-        if media_model.row_data(i).as_ref() != Some(&filtered[i]) {
-            media_model.set_row_data(i, filtered[i].clone());
+    if old_len == 0 {
+        media_model.set_vec(filtered);
+    } else {
+        let common = old_len.min(new_len);
+        for i in 0..common {
+            if media_model.row_data(i).as_ref() != Some(&filtered[i]) {
+                media_model.set_row_data(i, filtered[i].clone());
+            }
+        }
+        if new_len > old_len {
+            for item in filtered.into_iter().skip(old_len) {
+                media_model.push(item);
+            }
+        } else if old_len > new_len {
+            for i in (new_len..old_len).rev() {
+                media_model.remove(i);
+            }
         }
     }
-    if new_len > old_len {
-        for item in filtered.into_iter().skip(old_len) {
-            media_model.push(item);
-        }
-    } else if old_len > new_len {
-        for i in (new_len..old_len).rev() {
-            media_model.remove(i);
-        }
-    }
+
 
     ui.set_current_index(new_idx);
     if scroll_to_active && q.is_empty() && new_idx >= 0 {
@@ -2845,18 +2850,6 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     kept_timers.borrow_mut().push(drop_timer);
-    let ui_weak_init = ui.as_weak();
-    let init_focus_timer = slint::Timer::default();
-    init_focus_timer.start(
-        slint::TimerMode::SingleShot,
-        Duration::from_millis(100),
-        move || {
-            if let Some(ui) = ui_weak_init.upgrade() {
-                show_and_focus_window(&ui);
-            }
-        },
-    );
-    kept_timers.borrow_mut().push(init_focus_timer);
     if auto_play_first {
         load_playlist_and_play(
             &ui,
