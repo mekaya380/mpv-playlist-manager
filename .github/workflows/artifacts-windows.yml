@@ -1,4 +1,4 @@
-name: Build Artifacts (Linux, Windows, and macOS)
+name: Build Artifacts (Linux, Windows)
 run-name: Build Artifacts (${{ github.ref_name }})
 
 on:
@@ -105,57 +105,4 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  build-macos:
-    name: Build macOS bundle (${{ matrix.arch }})
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: aarch64
-            target: aarch64-apple-darwin
-          - arch: x86_64
-            target: x86_64-apple-darwin
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: macos-latest-${{ matrix.arch }}-v1
-
-      - name: Run tests
-        if: matrix.arch == 'aarch64'
-        run: cargo test --locked --target ${{ matrix.target }}
-
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Package macOS archive
-        env:
-          ARCH: ${{ matrix.arch }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          PKG_NAME="mpv-playlist-manager-${SHORT_SHA}-macos-${ARCH}"
-          mkdir -p "release-assets/${PKG_NAME}"
-          cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
-
-      - name: Upload macOS bundle artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-${{ matrix.arch }}-bundle
-          path: release-assets/*.tar.gz
-          retention-days: 14
-          if-no-files-found: error

@@ -1,0 +1,70 @@
+name: Build Artifacts (Linux)
+run-name: Build Artifacts Linux (${{ github.ref_name }})
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  build-linux:
+    name: Build Linux bundle
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install system dependencies for Slint / winit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libgl1-mesa-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-24-04-v3
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package Linux archive
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          PKG_NAME="mpv-playlist-manager-${SHORT_SHA}-linux-x86_64"
+          mkdir -p "release-assets/${PKG_NAME}/mpv-playlist-manager"
+          cp target/release/mpv-playlist-manager "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          strip "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager/mpv-playlist-manager"
+          cp assets/linux/mpv-playlist-manager.* "release-assets/${PKG_NAME}/mpv-playlist-manager/"
+          cp assets/linux/*.sh "release-assets/${PKG_NAME}/"
+          tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
+
+      - name: Upload Linux bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bundle
+          path: release-assets/*.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+
+
