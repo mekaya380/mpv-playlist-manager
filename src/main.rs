@@ -1109,6 +1109,7 @@ fn start_control_socket(
     initial_paths: Vec<PathBuf>,
 ) -> slint::Timer {
     let _ = ipc::remove_control_endpoint();
+    let listener = ipc::bind_control_listener();
     let (file_tx, file_rx) = mpsc::channel::<Vec<PathBuf>>();
     let ui_weak_poll = ui_weak.clone();
     let vis_for_open = is_visible.clone();
@@ -1134,7 +1135,7 @@ fn start_control_socket(
                 let mut b = batch_for_timer.borrow_mut();
                 if !b.0.is_empty()
                     && b.1
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(850))
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(1300))
                 {
                     b.1 = None;
                     Some(std::mem::take(&mut b.0))
@@ -1168,7 +1169,7 @@ fn start_control_socket(
         }
     );
 
-    if let Ok(listener) = ipc::bind_control_listener() {
+    if let Ok(listener) = listener {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let reader = BufReader::new(stream);
