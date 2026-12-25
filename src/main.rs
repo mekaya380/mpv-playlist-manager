@@ -880,7 +880,20 @@ fn set_ignore_window(ignore_until: &SharedIgnoreUntil, ms: u64) {
 
 fn spawn_mpv_with_playlist(start_idx: i32) {
     let _ = ipc::remove_mpv_endpoint();
-    let mut cmd = Command::new("mpv");
+    let mpv_bin = {
+        #[cfg(target_os = "macos")]
+        {
+            ["/opt/homebrew/bin/mpv", "/usr/local/bin/mpv"]
+                .into_iter()
+                .find(|p| std::path::Path::new(p).is_file())
+                .unwrap_or("mpv")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            "mpv"
+        }
+    };
+    let mut cmd = Command::new(mpv_bin);
     cmd.arg(format!("--input-ipc-server={}", ipc::mpv_endpoint()))
         .arg("--force-window=yes")
         .arg("--idle=yes")
