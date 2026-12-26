@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "mpv-playlist-manager"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clipboard-rs",
  "directories",
