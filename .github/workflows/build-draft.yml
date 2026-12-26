@@ -68,6 +68,7 @@ jobs:
         with:
           name: linux-bundle
           path: release-assets/*.tar.gz
+          retention-days: 7
           if-no-files-found: error
 
   build-windows:
@@ -108,60 +109,54 @@ jobs:
         with:
           name: windows-bundle
           path: release-assets/*.zip
+          retention-days: 7
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS bundle (${{ matrix.arch }})
+    name: Build macOS bundles (aarch64 & x86_64)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: aarch64
-            target: aarch64-apple-darwin
-          - arch: x86_64
-            target: x86_64-apple-darwin
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install Rust stable toolchain
+      - name: Install Rust stable toolchain (both targets)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-latest-${{ matrix.arch }}-v1
+          key: macos-latest-universal-v1
 
-      - name: Run tests
-        if: matrix.arch == 'aarch64'
-        run: cargo test --locked --target ${{ matrix.target }}
+      - name: Run tests (native aarch64)
+        run: cargo test --locked --target aarch64-apple-darwin
 
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Package macOS archive
+      - name: Build & package both macOS architectures
         env:
           TAG: ${{ inputs.tag_name || github.sha }}
-          ARCH: ${{ matrix.arch }}
-          TARGET: ${{ matrix.target }}
         run: |
-          PKG_NAME="mpv-playlist-manager-${TAG}-macos-${ARCH}"
-          mkdir -p "release-assets/${PKG_NAME}"
-          cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
-          tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
+          mkdir -p release-assets
+          for entry in "aarch64:aarch64-apple-darwin" "x86_64:x86_64-apple-darwin"; do
+            ARCH="${entry%%:*}"
+            TARGET="${entry##*:}"
+            cargo build --release --locked --target "${TARGET}"
+            PKG_NAME="mpv-playlist-manager-${TAG}-macos-${ARCH}"
+            mkdir -p "release-assets/${PKG_NAME}"
+            cp "target/${TARGET}/release/mpv-playlist-manager" "release-assets/${PKG_NAME}/mpv-playlist-manager"
+            strip -x "release-assets/${PKG_NAME}/mpv-playlist-manager"
+            codesign --force --deep --sign - "release-assets/${PKG_NAME}/mpv-playlist-manager"
+            chmod +x "release-assets/${PKG_NAME}/mpv-playlist-manager"
+            tar -czf "release-assets/${PKG_NAME}.tar.gz" -C release-assets "${PKG_NAME}"
+          done
 
-      - name: Upload macOS bundle artifact
+      - name: Upload macOS bundle artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}-bundle
+          name: macos-bundle
           path: release-assets/*.tar.gz
+          retention-days: 7
           if-no-files-found: error
 
   attach-to-draft-release:
@@ -185,18 +180,6 @@ jobs:
           cd release-assets
           sha256sum *.tar.gz *.zip > SHA256SUMS
 
-      # - name: Verify target is an existing draft release
-      #   env:
-      #     GH_TOKEN: ${{ github.token }}
-      #     TAG: ${{ inputs.tag_name }}
-      #   run: |
-      #     set -euo pipefail
-      #     is_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
-      #     if [ "$is_draft" != "true" ]; then
-      #       echo "Release $TAG is not a draft; refusing to upload."
-      #       exit 1
-      #     fi
-
       - name: Verify target is an existing draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,7 +190,7 @@ jobs:
           if [ "$is_draft" != "true" ]; then
             echo "Release $TAG is not a draft; refusing to upload."
             exit 1
-          fi    
+          fi
 
       - name: Upload bundles to existing draft release
         uses: softprops/action-gh-release@v2
