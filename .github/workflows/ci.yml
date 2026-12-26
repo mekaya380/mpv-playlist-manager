@@ -78,34 +78,27 @@ jobs:
         run: cargo build --release --locked
 
   check-macos:
-    name: Check macOS (${{ matrix.arch }})
+    name: Check macOS (aarch64 & x86_64)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: aarch64
-            target: aarch64-apple-darwin
-          - arch: x86_64
-            target: x86_64-apple-darwin
-
+  
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install Rust stable toolchain
+      - name: Install Rust stable toolchain  (both targets)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-latest-${{ matrix.arch }}-v1
+          key: macos-latest-universal-v1
 
-      - name: Run tests
-        if: matrix.arch == 'aarch64'
-        run: cargo test --locked --target ${{ matrix.target }}
+      - name: Run tests (native aarch64)
+        run: cargo test --locked --target aarch64-apple-darwin
 
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build release binaries (aarch64 & x86_64)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
