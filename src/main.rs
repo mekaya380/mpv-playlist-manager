@@ -301,7 +301,7 @@ fn load_window_state() -> Option<(u32, u32, i32, i32)> {
         let h = parts[1].parse().ok()?;
         let x = parts[2].parse().ok()?;
         let y = parts[3].parse().ok()?;
-        if w >= 300 && h >= 200 {
+        if w >= 200 && h >= 200 {
             return Some((w, h, x, y));
         }
     }
@@ -825,7 +825,6 @@ fn apply_filter(
         }
     }
 
-
     ui.set_current_index(new_idx);
     if scroll_to_active && q.is_empty() && new_idx >= 0 {
         ui.invoke_scroll_to_current();
@@ -1171,7 +1170,7 @@ fn start_control_socket(
                     }
                 }
             }
-        }
+        },
     );
 
     if let Ok(listener) = listener {
@@ -1740,10 +1739,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.window().set_position(slint::PhysicalPosition::new(x, y));
     }
     let is_visible: SharedFlag = Arc::new(AtomicBool::new(true));
-    // let ui_weak_close = ui.as_weak();
     // let vis_close = is_visible.clone();
 
+    let ui_weak_close = ui.as_weak();
     ui.window().on_close_requested(move || {
+        if let Some(ui) = ui_weak_close.upgrade() {
+            let size = ui.window().size();
+            let pos = ui.window().position();
+            save_window_state(size.width, size.height, pos.x, pos.y);
+        }
         let _ = ipc::remove_control_endpoint();
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
@@ -2709,13 +2713,31 @@ fn main() -> Result<(), slint::PlatformError> {
     // External drag-and-drop hook (debounced 80ms after last DroppedFile event)
     let drop_state: Arc<Mutex<(Vec<PathBuf>, Option<Instant>)>> =
         Arc::new(Mutex::new((Vec::new(), None)));
+    let geom_state: Arc<Mutex<Option<(u32, u32, i32, i32, Instant)>>> = Arc::new(Mutex::new(None));
+
     let drop_for_winit = drop_state.clone();
-    ui.window().on_winit_window_event(move |_window, event| {
-        if let winit::event::WindowEvent::DroppedFile(path) = event {
-            if let Ok(mut guard) = drop_for_winit.lock() {
-                guard.0.push(path.clone());
-                guard.1 = Some(Instant::now());
+    let geom_for_winit = geom_state.clone();
+    ui.window().on_winit_window_event(move |window, event| {
+        match event {
+            winit::event::WindowEvent::DroppedFile(path) => {
+                if let Ok(mut guard) = drop_for_winit.lock() {
+                    guard.0.push(path.clone());
+                    guard.1 = Some(Instant::now());
+                }
             }
+            winit::event::WindowEvent::Moved(_) | winit::event::WindowEvent::Resized(_) => {
+                if WINDOW_VISIBLE.load(Ordering::SeqCst) {
+                    let size = window.size();
+                    let pos = window.position();
+                    if size.width >= 200 && size.height >= 200 {
+                        if let Ok(mut g) = geom_for_winit.lock() {
+                            *g = Some((size.width, size.height, pos.x, pos.y, Instant::now()));
+                        }
+                    }
+                }
+            }
+
+            _ => {}
         }
         i_slint_backend_winit::EventResult::Propagate
     });
@@ -2757,6 +2779,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_show_drop_prompt(true);
                     }
                 }
+            }
+            let ready_geom = if let Ok(mut g) = geom_state.lock() {
+                if let Some((w, h, x, y, t)) = *g {
+                    if t.elapsed() >= Duration::from_millis(250) {
+                        *g = None;
+                        Some((w, h, x, y))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some((w, h, x, y)) = ready_geom {
+                save_window_state(w, h, x, y);
             }
         },
     );
