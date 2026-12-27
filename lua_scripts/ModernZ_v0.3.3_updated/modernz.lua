@@ -2203,23 +2203,26 @@ local function render_persistent_progress(master_ass)
     if not element or not element.layout then
         return
     end
-    if state.animation or not state.osc_visible then
+    local is_standalone = (user_opts.layout == "persistent_progress")
+    if is_standalone or state.animation or not state.osc_visible then
         local elem_ass = assdraw.ass_new()
 
         -- draw pos marker
         local pos = element.slider.posF and element.slider.posF()
         local xp = pos and get_slider_ele_pos_for(element, pos) or 0
 
-        draw_seekbar_progress(element, elem_ass, nil, nil, true)
+        -- Pass 'not is_standalone' for inverse so it doesn't disappear when active
+        draw_seekbar_progress(element, elem_ass, nil, nil, not is_standalone)
 
         if user_opts.persistent_buffer then
-            draw_seekbar_ranges(element, elem_ass, xp, 0, nil, true)
+            draw_seekbar_ranges(element, elem_ass, xp, 0, nil, not is_standalone)
         end
 
         elem_ass:draw_stop()
         master_ass:merge(elem_ass)
     end
 end
+
 
 
 -- Initialisation and Layout
@@ -3391,6 +3394,55 @@ layouts["seekbar"] = function()
         lo.slider.tooltip_an = 0
     end
 
+    -- Standalone persistent_progressbar layout
+    layouts["persistent_progressbar"] = function()
+        local osc_geo = {
+            w = osc_param.playresx,
+            h = user_opts.persistent_progress_height,
+        }
+
+        osc_param.video_margins.b = osc_geo.h / osc_param.playresy
+
+        local posX = 0
+        local posY = osc_param.playresy
+
+        osc_param.areas = {}
+
+        add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
+
+        local osc_top = posY - osc_geo.h
+        add_area(
+            "showhide",
+            0,
+            get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
+            osc_param.playresx,
+            osc_param.playresy
+        )
+
+        -- Keep top window controls working if enabled
+        if window_controls_enabled() and (user_opts.show_window_title or user_opts.window_controls) then
+            new_element("window_bar_alpha_bg", "box")
+            local bg_lo = add_layout("window_bar_alpha_bg")
+            bg_lo.geometry = { x = 0, y = 0, an = 1, w = osc_geo.w, h = 0 }
+            bg_lo.style = osc_styles.window_fade_bg
+            bg_lo.layer = 10
+            bg_lo.group = "top"
+            bg_lo.alpha[3] = user_opts.window_fade_transparency_strength
+        end
+
+        local refX = osc_geo.w / 2
+        local refY = posY
+
+        elements["persistent_seekbar"].visible = true
+        local lo = add_layout("persistent_seekbar")
+        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
+        lo.layer = 49
+        lo.style = osc_styles.seekbar_fg
+        lo.slider.gap = 0
+        lo.slider.tooltip_an = 0
+    end
+
+
     -- time codes
     local time_codes_width = get_time_codes_width()
     elements["time_codes"].visible = (state.duration or 0) > 0
@@ -3406,6 +3458,8 @@ layouts["seekbar"] = function()
     lo.alpha[3] = 0
     lo.style = osc_styles.time
 end
+
+
 
 layouts["modern-image"] = function()
     local osc_geo = {
@@ -4858,7 +4912,7 @@ local function render()
         render_elements(ass, state.osc_visible, state.wc_visible)
     end
 
-    if user_opts.persistent_progress or state.persistent_progress_toggle then
+    if user_opts.persistent_progress or state.persistent_progress_toggle or user_opts.layout == "persistent_progress" then
         render_persistent_progress(ass)
     end
 
@@ -5318,7 +5372,7 @@ end)
 
 -- Cycle Layouts
 
-local layout_cycle = { "default", "compact", "mini", "seekbar" }
+local layout_cycle = { "default", "compact", "mini", "seekbar", "persistent_progressbar" }
 
 mp.register_script_message("cycle-layout", function(target_layout)
     if target_layout and layouts[target_layout] then
