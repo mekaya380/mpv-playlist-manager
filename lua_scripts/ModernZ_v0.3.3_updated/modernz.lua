@@ -2203,19 +2203,15 @@ local function render_persistent_progress(master_ass)
     if not element or not element.layout then
         return
     end
-    local is_standalone = (user_opts.layout == "persistent_progress")
-    if is_standalone or state.animation or not state.osc_visible then
+    if state.animation or not state.osc_visible then
         local elem_ass = assdraw.ass_new()
-
-        -- draw pos marker
         local pos = element.slider.posF and element.slider.posF()
         local xp = pos and get_slider_ele_pos_for(element, pos) or 0
 
-        -- Pass 'not is_standalone' for inverse so it doesn't disappear when active
-        draw_seekbar_progress(element, elem_ass, nil, nil, not is_standalone)
+        draw_seekbar_progress(element, elem_ass, nil, nil, true)
 
         if user_opts.persistent_buffer then
-            draw_seekbar_ranges(element, elem_ass, xp, 0, nil, not is_standalone)
+            draw_seekbar_ranges(element, elem_ass, xp, 0, nil, true)
         end
 
         elem_ass:draw_stop()
@@ -2517,19 +2513,208 @@ local function setup_bg_elements(posX, posY, osc_w, osc_h, osc_alpha3, wc_alpha3
     end
 end
 
--- Default layout
-layouts["default"] = function()
+-- Layouts helper functions
+
+-- 1. Unifies margins, hitboxes, and background setup
+local function setup_osc_base(osc_h)
+    local posY = osc_param.playresy
+    osc_param.video_margins.b = osc_h / osc_param.playresy
+    osc_param.areas = {}
+
+    add_area("input", get_hitbox_coords(0, posY, 1, osc_param.playresx, osc_h))
+    add_area(
+        "showhide",
+        0,
+        get_align(-1 + (2 * user_opts.deadzonesize), posY - osc_h, 0, 0),
+        osc_param.playresx,
+        posY
+    )
+    setup_bg_elements(
+        0,
+        posY,
+        osc_param.playresx,
+        osc_h,
+        user_opts.fade_transparency_strength,
+        user_opts.window_fade_transparency_strength
+    )
+end
+
+-- 2. Unifies persistent_seekbar setup
+local function setup_persistent_seekbar()
+    elements["persistent_seekbar"].visible = true
+    local lo = add_layout("persistent_seekbar")
+    lo.geometry = {
+        x = osc_param.playresx / 2,
+        y = osc_param.playresy,
+        an = 2,
+        w = osc_param.playresx,
+        h = user_opts.persistent_progress_height,
+    }
+    lo.layer = 49
+    lo.style = osc_styles.seekbar_fg
+    lo.slider.gap = 0
+    lo.slider.tooltip_an = 0
+end
+
+-- 3. Unifies main seekbar + optional persistent seekbar setup
+local function setup_seekbar(y_offset)
+    local refX = osc_param.playresx / 2
+    local seekbar_y = osc_param.playresy - y_offset
+    local seekbar_w = osc_param.playresx - 30
+    local seekbar_bg_h = seekbar_height_style.height
+    local seekbar_h = 18
+
+    local ne = new_element("seekbarbg", "box")
+    ne.visible = user_opts.nibbles_style ~= "gap"
+    local lo = add_layout("seekbarbg")
+    lo.geometry = { x = refX, y = seekbar_y, an = 5, w = seekbar_w, h = seekbar_bg_h }
+    lo.layer = 15
+    lo.style = osc_styles.seekbar_bg
+    lo.box.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
+    lo.alpha[1] = 128
+
+    lo = add_layout("seekbar")
+    lo.geometry = { x = refX, y = seekbar_y, an = 5, w = seekbar_w, h = seekbar_h }
+    lo.layer = 49
+    lo.style = osc_styles.seekbar_fg
+    lo.slider.handle_color = user_opts.seek_handle_color
+    lo.slider.handle_border = user_opts.seek_handle_border_color
+    lo.slider.gap = (seekbar_h - seekbar_bg_h) / 2.0
+    lo.slider.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
+    lo.slider.tooltip_an = 2
+
+    if user_opts.persistent_progress or state.persistent_progress_toggle then
+        setup_persistent_seekbar()
+    end
+end
+
+-- 4. Unifies volumebarbg + volumebar + vol_ctrl hover_box across default, compact, and mini
+local function setup_volumebar(start_x, y_pos, hover_half_h, vol_vis)
+    local ne = new_element("volumebarbg", "box")
+    ne.visible = vol_vis
+    elements["volumebar"].visible = vol_vis
+
+    if vol_vis then
+        local lo = add_layout("volumebarbg")
+        lo.geometry = { x = start_x, y = y_pos, an = 4, w = 55, h = 4 }
+        lo.layer = 15
+        lo.alpha[1] = 128
+        lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_bg or osc_styles.volumebar_bg
+        lo.box.radius = user_opts.slider_rounded_corners and 2 or 0
+
+        lo = add_layout("volumebar")
+        lo.geometry = { x = start_x, y = y_pos, an = 4, w = 55, h = 10 }
+        lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_fg or osc_styles.volumebar_fg
+        lo.slider.handle_color = user_opts.volumebar_match_seek_color and user_opts.seekbarfg_color
+            or user_opts.side_buttons_color
+        lo.slider.gap = 3
+        lo.slider.radius = user_opts.slider_rounded_corners and 2 or 0
+        lo.slider.tooltip_an = 2
+
+        local vc_left = start_x - 32
+        elements["vol_ctrl"].hover_box = {
+            x1 = vc_left,
+            y1 = y_pos - hover_half_h,
+            x2 = vc_left + 87,
+            y2 = y_pos + hover_half_h,
+        }
+        return start_x + 75
+    else
+        elements["vol_ctrl"].hover_box = nil
+        return start_x
+    end
+end
+
+-- 5. Unifies title & chapter height and vertical position math for default and compact
+local function calc_title_chapter_layout()
     local no_title = not user_opts.show_title
     local no_chapter = not user_opts.show_chapter_title
     local chapter_index = user_opts.show_chapter_title and (state.chapter or -1) >= 0
     local chapter_h = (no_chapter or not chapter_index) and 0 or user_opts.chapter_title_font_size
-    local chapter_offset = (no_chapter or not chapter_index) and 0 or user_opts.chapter_title_offset
-    chapter_offset = user_opts.chapter_above_title and user_opts.chapter_above_title_offset or chapter_offset
+    local chapter_offset = (no_chapter or not chapter_index) and 0
+        or (user_opts.chapter_above_title and user_opts.chapter_above_title_offset or user_opts.chapter_title_offset)
     local title_h = no_title and 0 or user_opts.title_font_size
-    local title_offset = (no_chapter or not chapter_index or user_opts.chapter_above_title) and user_opts.title_offset
-        or user_opts.title_with_chapter_offset
-    title_offset = no_title and 0 or title_offset
-    local title_and_chapter_h_with_offset = chapter_h + chapter_offset + title_h + title_offset
+    local title_offset = no_title and 0
+        or ((no_chapter or not chapter_index or user_opts.chapter_above_title) and user_opts.title_offset or user_opts.title_with_chapter_offset)
+
+    local chapter_title_y, title_y
+    if user_opts.chapter_above_title then
+        title_y = user_opts.osc_height + title_offset
+        chapter_title_y = title_y + title_h + chapter_offset
+    else
+        chapter_title_y = user_opts.osc_height + chapter_offset
+        title_y = (no_chapter or not chapter_index) and (user_opts.osc_height + title_offset)
+            or (chapter_title_y + chapter_h + user_opts.title_with_chapter_offset)
+    end
+
+    return {
+        no_title = no_title,
+        no_chapter = no_chapter,
+        chapter_index = chapter_index,
+        chapter_h = chapter_h,
+        title_h = title_h,
+        total_h = chapter_h + chapter_offset + title_h + title_offset,
+        title_y = title_y,
+        chapter_title_y = chapter_title_y,
+    }
+end
+
+-- 6. Unifies left-to-right button placement across layouts
+local function place_left_button(name, x, y, min_w, style, w, h, step, vis_extra)
+    local vis = (osc_param.playresx >= min_w) and (vis_extra == nil or vis_extra)
+    elements[name].visible = vis
+    if vis then
+        local lo = add_layout(name)
+        lo.geometry = { x = x, y = y, an = 5, w = w or 24, h = h or 24 }
+        lo.style = style
+        return x + (step or 45)
+    end
+    return x
+end
+
+-- 7. Unifies right-to-left button placement across layouts
+local function place_right_button(name, x, y, min_w, style, w, h, step, vis_extra)
+    local vis = (osc_param.playresx >= min_w) and (vis_extra == nil or vis_extra)
+    elements[name].visible = vis
+    if vis then
+        local lo = add_layout(name)
+        lo.geometry = { x = x, y = y, an = 5, w = w or 24, h = h or 24 }
+        lo.style = style
+        return x - (step or 45)
+    end
+    return x
+end
+
+-- 8. Unifies adding title and chapter_title layouts
+local function setup_title_and_chapter(tc, refY, title_x, title_w, chapter_x, chapter_w)
+    state.title_max_w = title_w
+    elements["title"].visible = not tc.no_title
+    local geo = { x = title_x, y = refY - tc.title_y, an = 1, w = math.max(0, title_w), h = user_opts.title_font_size }
+    local lo = add_layout("title")
+    lo.geometry = geo
+    lo.layer = 48
+    lo.alpha[3] = 0
+    lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.title, 0, 0, geo.x + geo.w, geo.y + geo.h)
+
+    if user_opts.show_chapter_title then
+        elements["chapter_title"].visible = not tc.no_chapter and tc.chapter_index
+        geo = { x = chapter_x, y = refY - tc.chapter_title_y, an = 1, w = chapter_w, h = user_opts.chapter_title_font_size }
+        lo = add_layout("chapter_title")
+        lo.geometry = geo
+        lo.layer = 48
+        lo.alpha[3] = 0
+        lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.chapter_title, 0, 0, geo.x + geo.w, geo.y + geo.h)
+        state.chapter_title_max_w = geo.w
+    end
+end
+
+
+
+-- Default layout
+layouts["default"] = function()
+    local tc = calc_title_chapter_layout()
+    local title_and_chapter_h_with_offset = tc.total_h
+
 
     if title_and_chapter_h_with_offset == 0 then
         -- add some top padding if both title and chapter aren't displayed
@@ -2557,76 +2742,15 @@ layouts["default"] = function()
         w = osc_param.playresx,
         h = user_opts.osc_height + title_and_chapter_h_with_offset,
     }
+    setup_osc_base(osc_geo.h)
 
-    -- update bottom margin
-    osc_param.video_margins.b = osc_geo.h / osc_param.playresy
-
-    -- origin of the controllers, left/bottom corner
-    local posX = 0
-    local posY = osc_param.playresy
-
-    osc_param.areas = {} -- delete areas
-
-    -- area for active mouse input
-    add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
-
-    -- area for show/hide
-    local osc_top = posY - osc_geo.h
-    add_area(
-        "showhide",
-        0,
-        get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
-        osc_param.playresx,
-        osc_param.playresy
-    )
-
-    -- fetch values
-    local osc_w = osc_geo.w
-    local osc_h = osc_geo.h
     local lo, geo, ne
+    local refX = osc_geo.w / 2
+    local refY = osc_param.playresy
 
-    -- osc background
-    setup_bg_elements(
-        posX,
-        posY,
-        osc_w,
-        osc_h,
-        user_opts.fade_transparency_strength,
-        user_opts.window_fade_transparency_strength
-    )
-
-    local refX = osc_w / 2
-    local refY = posY
 
     -- seekbar
-    ne = new_element("seekbarbg", "box")
-    ne.visible = user_opts.nibbles_style ~= "gap"
-    lo = add_layout("seekbarbg")
-    local seekbar_bg_h = seekbar_height_style.height
-    lo.geometry = { x = refX, y = refY - user_opts.osc_height, an = 5, w = osc_geo.w - 30, h = seekbar_bg_h }
-    lo.layer = 15
-    lo.style = osc_styles.seekbar_bg
-    lo.box.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.alpha[1] = 128
-
-    lo = add_layout("seekbar")
-    local seekbar_h = 18
-    lo.geometry = { x = refX, y = refY - user_opts.osc_height, an = 5, w = osc_geo.w - 30, h = seekbar_h }
-    lo.layer = 49
-    lo.style = osc_styles.seekbar_fg
-    lo.slider.handle_color = user_opts.seek_handle_color
-    lo.slider.handle_border = user_opts.seek_handle_border_color
-    lo.slider.gap = (seekbar_h - seekbar_bg_h) / 2.0
-    lo.slider.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.slider.tooltip_an = 2
-
-    if user_opts.persistent_progress or state.persistent_progress_toggle then
-        lo = add_layout("persistent_seekbar")
-        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
-        lo.style = osc_styles.seekbar_fg
-        lo.slider.gap = 0
-        lo.slider.tooltip_an = 0
-    end
+    setup_seekbar(user_opts.osc_height)
 
     local audio_track = state.audio_track_count > 0
     local subtitle_track = state.sub_track_count > 0
@@ -2650,108 +2774,36 @@ layouts["default"] = function()
         )
 
     local time_codes_width = get_time_codes_width()
-    local chapter_title_y, title_y
-    if user_opts.chapter_above_title then
-        title_y = user_opts.osc_height + title_offset
-        chapter_title_y = title_y + title_h + chapter_offset
-    else
-        chapter_title_y = user_opts.osc_height + chapter_offset
-        title_y = (no_chapter or not chapter_index) and (user_opts.osc_height + title_offset)
-            or (chapter_title_y + chapter_h + user_opts.title_with_chapter_offset)
-    end
-
-    -- osc title
-    local title_w = (no_chapter or not chapter_index or user_opts.chapter_above_title)
+    local title_w = (tc.no_chapter or not tc.chapter_index or user_opts.chapter_above_title)
         and (osc_geo.w - 60 - time_codes_width)
         or (osc_geo.w - 50)
-    state.title_max_w = title_w
-    if title_w < 0 then
-        title_w = 0
-    end
-    elements["title"].visible = not no_title
-    geo = { x = 25, y = refY - title_y, an = 1, w = title_w, h = user_opts.title_font_size }
-    lo = add_layout("title")
-    lo.geometry = geo
-    lo.layer = 48
-    lo.alpha[3] = 0
-    lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.title, 0, 0, geo.x + geo.w, geo.y + geo.h)
-
-    -- chapter title
-    if user_opts.show_chapter_title then
-        elements["chapter_title"].visible = not no_chapter and chapter_index
-        local chapter_title_w = narrow_win and (osc_geo.w - time_codes_width - 60) or (osc_geo.w - 60)
-        geo = { x = 26, y = refY - chapter_title_y, an = 1, w = chapter_title_w, h = user_opts.chapter_title_font_size }
-        lo = add_layout("chapter_title")
-        lo.geometry = geo
-        lo.layer = 48
-        lo.alpha[3] = 0
-        lo.style =
-            string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.chapter_title, 0, 0, geo.x + geo.w, geo.y + geo.h)
-        state.chapter_title_max_w = geo.w
-    end
+    local chapter_title_w = narrow_win and (osc_geo.w - time_codes_width - 60) or (osc_geo.w - 60)
+    setup_title_and_chapter(tc, refY, 25, title_w, 26, chapter_title_w)
 
     -- left side buttons
     local start_x = 37
-    local function left_side_button(name, min_w, w, step)
-        local vis = osc_param.playresx >= min_w
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 5, w = w or 24, h = 24 }
-            lo.style = osc_styles.control_3
-            start_x = start_x + (step or 55)
-        end
-    end
-
+    local row_y = refY - (user_opts.osc_height / 2)
     if playlist_button then
-        left_side_button("playlist", 550)
+        start_x = place_left_button("playlist", start_x, row_y, 550, osc_styles.control_3, 24, 24, 55)
     end
     if audio_track and user_opts.audio_tracks_button then
-        left_side_button("audio_track", 650)
+        start_x = place_left_button("audio_track", start_x, row_y, 650, osc_styles.control_3, 24, 24, 55)
     end
     if subtitle_track and user_opts.subtitles_button then
-        left_side_button("sub_track", 750)
+        start_x = place_left_button("sub_track", start_x, row_y, 750, osc_styles.control_3, 24, 24, 55)
     end
 
     if audio_track and user_opts.volume_control then
-        -- volume button
-        left_side_button("vol_ctrl", 850)
-        start_x = start_x - 25 -- vol_ctrl uses a narrower step (+20 not +45)
-
-        -- volume bar
+        start_x = place_left_button("vol_ctrl", start_x, row_y, 850, osc_styles.control_3, 24, 24, 30)
         local vol_vis = (osc_param.playresx >= user_opts.hide_volume_bar_trigger - outeroffset)
-        ne = new_element("volumebarbg", "box")
-        ne.visible = vol_vis
-        lo = add_layout("volumebarbg")
-        lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 4, w = 55, h = 4 }
-        lo.layer = 15
-        lo.alpha[1] = 128
-        lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_bg or osc_styles.volumebar_bg
-        lo.box.radius = user_opts.slider_rounded_corners and 2 or 0
-
-        elements["volumebar"].visible = vol_vis
-        lo = add_layout("volumebar")
-        lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 4, w = 55, h = 10 }
-        lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_fg or osc_styles.volumebar_fg
-        lo.slider.handle_color = user_opts.volumebar_match_seek_color and user_opts.seekbarfg_color
-            or user_opts.side_buttons_color
-        lo.slider.gap = 3
-        lo.slider.radius = user_opts.slider_rounded_corners and 2 or 0
-        lo.slider.tooltip_an = 2
-        start_x = start_x + 75
-        -- vol_ctrl center = bar_start - 20; bar_start = start_x - 75; left edge = center - 12
-        local vc_left = start_x - 107
-        local osc_mid = refY - (user_opts.osc_height / 2)
-        elements["vol_ctrl"].hover_box = vol_vis
-            and { x1 = vc_left, y1 = osc_mid - 12, x2 = vc_left + 87, y2 = osc_mid + 12 }
-            or nil
+        start_x = setup_volumebar(start_x, row_y, 12, vol_vis)
     end
 
     -- time codes
     local auto_hide_volbar = (audio_track and user_opts.volume_control)
         and osc_param.playresx < (user_opts.hide_volume_bar_trigger - outeroffset)
     local time_codes_x = start_x
-        - (auto_hide_volbar and 67 or 0)                             -- window width with audio track and elements
+        - (auto_hide_volbar and -8 or 0)                             -- adjust spacing when volume bar is hidden
         - (audio_track and not user_opts.volume_control and 12 or 0) -- audio track with no elements
         - (not audio_track and 12 or 0)                              -- remove excess space
     local time_codes_y = user_opts.time_codes_offset + (user_opts.osc_height / 2)
@@ -2759,15 +2811,16 @@ layouts["default"] = function()
         -- try to vertically align time codes to the baseline of title/chapter
         if not user_opts.show_title and not user_opts.show_chapter_title then
             time_codes_y = user_opts.time_codes_offset + user_opts.osc_height + user_opts.title_offset
-        elseif no_chapter or not chapter_index or user_opts.chapter_above_title then
-            time_codes_y = title_y + ((title_h - scaled_time_font_size()) * 0.25)
+        elseif tc.no_chapter or not tc.chapter_index or user_opts.chapter_above_title then
+            time_codes_y = tc.title_y + ((tc.title_h - scaled_time_font_size()) * 0.25)
         else
-            time_codes_y = chapter_title_y
-            if chapter_h ~= scaled_time_font_size() then
-                time_codes_y = time_codes_y - ((scaled_time_font_size() - chapter_h) * 0.25)
+            time_codes_y = tc.chapter_title_y
+            if tc.chapter_h ~= scaled_time_font_size() then
+                time_codes_y = time_codes_y - ((scaled_time_font_size() - tc.chapter_h) * 0.25)
             end
         end
     end
+
     elements["time_codes"].visible = (state.duration or 0) > 0
     lo = add_layout("time_codes")
     lo.geometry = {
@@ -2829,56 +2882,35 @@ layouts["default"] = function()
 
     -- right side buttons
     local end_x = osc_geo.w - 37
-    local function right_side_button(name, min_w, vis_extra, style, w)
-        local vis = (osc_param.playresx >= min_w - outeroffset) and (vis_extra == nil or vis_extra)
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = end_x, y = refY - (user_opts.osc_height / 2), an = 5, w = (w or 24), h = 24 }
-            lo.style = style or osc_styles.control_3
-            end_x = end_x - 55 --default 45
-        end
+    local function r_btn(name, min_w, vis_extra, style, w)
+        end_x = place_right_button(name, end_x, row_y, min_w - outeroffset, style or osc_styles.control_3, w, 24, 55, vis_extra)
     end
 
-    right_side_button("fullscreen", 550, user_opts.fullscreen_button)
-    right_side_button("info", 650, user_opts.info_button)
-    right_side_button(
-        "ontop",
-        750,
-        user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop)
-    )
-    right_side_button("screenshot", 850, user_opts.screenshot_button)
-    right_side_button("file_loop", 950, user_opts.loop_button)
-    right_side_button("shuffle", 1050, user_opts.shuffle_button)
-    right_side_button("speed", 1150, user_opts.speed_button, osc_styles.speed, 42)
-    right_side_button("download", 1150, state.is_url and user_opts.download_button)
+    r_btn("fullscreen", 550, user_opts.fullscreen_button)
+    r_btn("info", 650, user_opts.info_button)
+    r_btn("ontop", 750, user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop))
+    r_btn("screenshot", 850, user_opts.screenshot_button)
+    r_btn("file_loop", 950, user_opts.loop_button)
+    r_btn("shuffle", 1050, user_opts.shuffle_button)
+    r_btn("speed", 1150, user_opts.speed_button, osc_styles.speed, 42)
+    r_btn("download", 1150, state.is_url and user_opts.download_button)
 
     if user_opts.cache_info then
-        right_side_button(
-            "cache_info",
-            1250,
-            user_opts.cache_info,
-            osc_styles.cache,
-            user_opts.cache_info_speed and 70 or 45
-        )
-        lo.geometry.x = lo.geometry.x + 7
-        lo.geometry.an = 6
-        lo.alpha[3] = 0
+        r_btn("cache_info", 1250, user_opts.cache_info, osc_styles.cache, user_opts.cache_info_speed and 70 or 45)
+        if elements["cache_info"].visible then
+            lo = elements["cache_info"].layout
+            lo.geometry.x = lo.geometry.x + 7
+            lo.geometry.an = 6
+            lo.alpha[3] = 0
+        end
     end
 end
 
+-- Compact layout
 layouts["compact"] = function()
-    local chapter_index = (state.chapter or -1) >= 0
-    local no_title = not user_opts.show_title
-    local no_chapter = not user_opts.show_chapter_title
-    local chapter_h = (no_chapter or not chapter_index) and 0 or user_opts.chapter_title_font_size
-    local chapter_offset = (no_chapter or not chapter_index) and 0 or user_opts.chapter_title_offset
-    chapter_offset = user_opts.chapter_above_title and user_opts.chapter_above_title_offset or chapter_offset
-    local title_h = no_title and 0 or user_opts.title_font_size
-    local title_offset = (no_chapter or not chapter_index or user_opts.chapter_above_title) and user_opts.title_offset
-        or user_opts.title_with_chapter_offset
-    title_offset = no_title and 0 or title_offset
-    local title_and_chapter_h_with_offset = chapter_h + chapter_offset + title_h + title_offset
+    local tc = calc_title_chapter_layout()
+    local title_and_chapter_h_with_offset = tc.total_h
+
 
     if title_and_chapter_h_with_offset == 0 then
         -- add some top padding if both title and chapter aren't displayed
@@ -2889,197 +2921,41 @@ layouts["compact"] = function()
         w = osc_param.playresx,
         h = user_opts.osc_height + title_and_chapter_h_with_offset,
     }
+    setup_osc_base(osc_geo.h)
 
-    -- update bottom margin
-    osc_param.video_margins.b = osc_geo.h / osc_param.playresy
-
-    -- origin of the controllers, left/bottom corner
-    local posX = 0
-    local posY = osc_param.playresy
-
-    osc_param.areas = {} -- delete areas
-
-    -- area for active mouse input
-    add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
-
-    -- area for show/hide
-    local osc_top = posY - osc_geo.h
-    add_area(
-        "showhide",
-        0,
-        get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
-        osc_param.playresx,
-        osc_param.playresy
-    )
-
-    -- fetch values
-    local osc_w = osc_geo.w
     local lo, geo, ne
-    -- osc background
-    setup_bg_elements(
-        posX,
-        posY,
-        osc_w,
-        osc_geo.h,
-        user_opts.fade_transparency_strength,
-        user_opts.window_fade_transparency_strength
-    )
-
-    local refX = osc_w / 2
-    local refY = posY
+    local refX = osc_geo.w / 2
+    local refY = osc_param.playresy
 
     -- seekbar
-    ne = new_element("seekbarbg", "box")
-    ne.visible = user_opts.nibbles_style ~= "gap"
-    lo = add_layout("seekbarbg")
-    local seekbar_bg_h = seekbar_height_style.height
-    lo.geometry = { x = refX, y = refY - user_opts.osc_height, an = 5, w = osc_geo.w - 30, h = seekbar_bg_h }
-    lo.layer = 15
-    lo.style = osc_styles.seekbar_bg
-    lo.box.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.alpha[1] = 128
-
-    lo = add_layout("seekbar")
-    local seekbar_h = 18
-    lo.geometry = { x = refX, y = refY - user_opts.osc_height, an = 5, w = osc_geo.w - 30, h = seekbar_h }
-    lo.layer = 49
-    lo.style = osc_styles.seekbar_fg
-    lo.slider.handle_color = user_opts.seek_handle_color
-    lo.slider.handle_border = user_opts.seek_handle_border_color
-    lo.slider.gap = (seekbar_h - seekbar_bg_h) / 2.0
-    lo.slider.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.slider.tooltip_an = 2
-
-    if user_opts.persistent_progress or state.persistent_progress_toggle then
-        lo = add_layout("persistent_seekbar")
-        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
-        lo.style = osc_styles.seekbar_fg
-        lo.slider.gap = 0
-        lo.slider.tooltip_an = 0
-    end
+    setup_seekbar(user_opts.osc_height)
 
     local time_codes_width = get_time_codes_width()
-    local chapter_title_y, title_y
-    if user_opts.chapter_above_title then
-        title_y = user_opts.osc_height + title_offset
-        chapter_title_y = title_y + title_h + chapter_offset
-    else
-        chapter_title_y = user_opts.osc_height + chapter_offset
-        title_y = (no_chapter or not chapter_index) and (user_opts.osc_height + title_offset)
-            or (chapter_title_y + chapter_h + user_opts.title_with_chapter_offset)
-    end
-
-    -- osc title
-    local title_w = osc_geo.w - 50
-    state.title_max_w = title_w
-    if title_w < 0 then
-        title_w = 0
-    end
-    elements["title"].visible = not no_title
-    geo = { x = 25, y = refY - title_y, an = 1, w = title_w, h = user_opts.title_font_size }
-    lo = add_layout("title")
-    lo.geometry = geo
-    lo.layer = 48
-    lo.alpha[3] = 0
-    lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.title, 0, 0, geo.x + geo.w, geo.y + geo.h)
-
-    -- chapter title
-    if user_opts.show_chapter_title then
-        elements["chapter_title"].visible = not no_chapter and chapter_index
-        geo = { x = 25, y = refY - chapter_title_y, an = 1, w = osc_geo.w - 60, h = user_opts.chapter_title_font_size }
-        lo = add_layout("chapter_title")
-        lo.geometry = geo
-        lo.layer = 48
-        lo.alpha[3] = 0
-        lo.style =
-            string.format("%s{\\clip(%f,%f,%f,%f)}", osc_styles.chapter_title, 0, 0, geo.x + geo.w, geo.y + geo.h)
-        state.chapter_title_max_w = geo.w
-    end
+    setup_title_and_chapter(tc, refY, 25, osc_geo.w - 50, 25, osc_geo.w - 60)
 
     -- left side buttons
     local start_x = 37
-    local function left_side_button(name, min_w, w, step)
-        local vis = osc_param.playresx >= min_w
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 5, w = w or 24, h = 24 }
-            lo.style = osc_styles.control_2
-            start_x = start_x + (step or 45)
-        end
-    end
-
-    elements["play_pause"].visible = osc_param.playresx >= 200
-    lo = add_layout("play_pause")
-    lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 5, w = 24, h = 24 }
-    lo.style = osc_styles.control_2
-    start_x = start_x + 45
-
-    local pl_count = state.playlist_count
-    local pl_pos = state.playlist_pos_1
+    local row_y = refY - (user_opts.osc_height / 2)
+    start_x = place_left_button("play_pause", start_x, row_y, 200, osc_styles.control_2)
 
     if user_opts.track_nextprev_buttons then
-        local prev_vis = pl_pos > 1 and osc_param.playresx >= 550
-        elements["playlist_prev"].visible = prev_vis
-        if prev_vis then
-            lo = add_layout("playlist_prev")
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 5, w = 24, h = 24 }
-            lo.style = osc_styles.control_2
-            start_x = start_x + 45
-        end
-
-        local next_vis = pl_pos < pl_count and osc_param.playresx >= 550
-        elements["playlist_next"].visible = next_vis
-        if next_vis then
-            lo = add_layout("playlist_next")
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 5, w = 24, h = 24 }
-            lo.style = osc_styles.control_2
-            start_x = start_x + 45
-        end
+        start_x = place_left_button("playlist_prev", start_x, row_y, 550, osc_styles.control_2, 24, 24, 45, state.playlist_pos_1 > 1)
+        start_x = place_left_button("playlist_next", start_x, row_y, 550, osc_styles.control_2, 24, 24, 45, state.playlist_pos_1 < state.playlist_count)
     end
 
     if user_opts.jump_buttons then
-        left_side_button("jump_backward", 700, 30)
-        left_side_button("jump_forward", 700, 30)
+        start_x = place_left_button("jump_backward", start_x, row_y, 700, osc_styles.control_2, 30)
+        start_x = place_left_button("jump_forward", start_x, row_y, 700, osc_styles.control_2, 30)
     end
 
     if state.audio_track_count > 0 and user_opts.volume_control then
-        left_side_button("vol_ctrl", 800, nil, 20)
-
-        local vol_vis = osc_param.playresx >= 900
-        ne = new_element("volumebarbg", "box")
-        ne.visible = vol_vis
-        elements["volumebar"].visible = vol_vis
-        if vol_vis then
-            lo = add_layout("volumebarbg")
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 4, w = 55, h = 4 }
-            lo.layer = 15
-            lo.alpha[1] = 128
-            lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_bg or osc_styles.volumebar_bg
-            lo.box.radius = user_opts.slider_rounded_corners and 2 or 0
-
-            lo = add_layout("volumebar")
-            lo.geometry = { x = start_x, y = refY - (user_opts.osc_height / 2), an = 4, w = 55, h = 10 }
-            lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_fg or osc_styles.volumebar_fg
-            lo.slider.handle_color = user_opts.volumebar_match_seek_color and user_opts.seekbarfg_color
-                or user_opts.side_buttons_color
-            lo.slider.gap = 3
-            lo.slider.radius = user_opts.slider_rounded_corners and 2 or 0
-            lo.slider.tooltip_an = 2
-            start_x = start_x + 75
-            -- vol_ctrl center = bar_start - 20; bar_start = start_x - 75; left edge = center - 12
-            local vc_left = start_x - 107
-            local osc_mid = refY - (user_opts.osc_height / 2)
-            elements["vol_ctrl"].hover_box = { x1 = vc_left, y1 = osc_mid - 12, x2 = vc_left + 87, y2 = osc_mid + 12 }
-        else
-            elements["vol_ctrl"].hover_box = nil
-        end
+        start_x = place_left_button("vol_ctrl", start_x, row_y, 800, osc_styles.control_2, 24, 24, 20)
+        start_x = setup_volumebar(start_x, row_y, 12, osc_param.playresx >= 900)
     end
+
     -- time codes (left side)
     local auto_hide_volbar = (state.audio_track_count > 0 and user_opts.volume_control) and osc_param.playresx < 900
-    local time_codes_x = start_x
-        - (auto_hide_volbar and 55 or 0)
-        - ((state.audio_track_count == 0 or not user_opts.volume_control) and 10 or 0)
+    local time_codes_x = start_x - ((state.audio_track_count == 0 or not user_opts.volume_control) and 10 or 0)
     elements["time_codes"].visible = (state.duration or 0) > 0
     lo = add_layout("time_codes")
     lo.geometry = { x = time_codes_x, y = refY - (user_opts.osc_height / 2), an = 4, w = time_codes_width, h = 20 }
@@ -3087,33 +2963,22 @@ layouts["compact"] = function()
     lo.alpha[3] = 0
     lo.style = osc_styles.time
 
-
     -- right side buttons
     local end_x = osc_geo.w - 37
-    local function right_side_button(name, min_w, vis_extra, style, w)
-        local vis = (osc_param.playresx >= min_w) and (vis_extra == nil or vis_extra)
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = end_x, y = refY - (user_opts.osc_height / 2), an = 5, w = (w or 24), h = 24 }
-            lo.style = style or osc_styles.control_2
-            end_x = end_x - 45
-        end
+    local function r_btn(name, min_w, vis_extra, style, w)
+        end_x = place_right_button(name, end_x, row_y, min_w, style or osc_styles.control_2, w, 24, 45, vis_extra)
     end
 
-    right_side_button("fullscreen", 300, user_opts.fullscreen_button)
-    right_side_button(
-        "ontop",
-        400,
-        user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop)
-    )
-    right_side_button("sub_track", 500, user_opts.subtitles_button and state.sub_track_count > 0)
-    right_side_button("audio_track", 600, user_opts.audio_tracks_button and state.audio_track_count > 0)
-    right_side_button("playlist", 300, user_opts.playlist_button)
-    right_side_button("download", 800, state.is_url and user_opts.download_button)
-    right_side_button("speed", 800, user_opts.speed_button, osc_styles.speed, 42)
+    r_btn("fullscreen", 300, user_opts.fullscreen_button)
+    r_btn("ontop", 400, user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop))
+    r_btn("sub_track", 500, user_opts.subtitles_button and state.sub_track_count > 0)
+    r_btn("audio_track", 600, user_opts.audio_tracks_button and state.audio_track_count > 0)
+    r_btn("playlist", 300, user_opts.playlist_button)
+    r_btn("download", 800, state.is_url and user_opts.download_button)
+    r_btn("speed", 800, user_opts.speed_button, osc_styles.speed, 42)
 end
 
+-- Mini layout
 layouts["mini"] = function()
     local osc_height = 30
     local first_row_y = 25
@@ -3124,153 +2989,35 @@ layouts["mini"] = function()
         w = osc_param.playresx,
         h = osc_height + osc_offset,
     }
-
-    -- update bottom margin
-    osc_param.video_margins.b = osc_geo.h / osc_param.playresy
-
-    -- origin of the controllers, left/bottom corner
-    local posX = 0
-    local posY = osc_param.playresy
-
-    osc_param.areas = {} -- delete areas
-
-    -- area for active mouse input
-    add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
-
-    -- area for show/hide
-    local osc_top = posY - osc_geo.h
-    add_area(
-        "showhide",
-        0,
-        get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
-        osc_param.playresx,
-        osc_param.playresy
-    )
+    setup_osc_base(osc_geo.h)
 
     local lo, ne
-
-    -- osc background
-    setup_bg_elements(
-        posX,
-        posY,
-        osc_geo.w,
-        osc_geo.h,
-        user_opts.fade_transparency_strength,
-        user_opts.window_fade_transparency_strength
-    )
-
     local refX = osc_geo.w / 2
-    local refY = posY
+    local refY = osc_param.playresy
 
     -- seekbar
-    ne = new_element("seekbarbg", "box")
-    ne.visible = user_opts.nibbles_style ~= "gap"
-    lo = add_layout("seekbarbg")
-    local seekbar_bg_h = seekbar_height_style.height
-    lo.geometry = { x = refX, y = refY - first_row_y - second_row_y, an = 5, w = osc_geo.w - 30, h = seekbar_bg_h }
-    lo.layer = 15
-    lo.style = osc_styles.seekbar_bg
-    lo.box.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.alpha[1] = 128
-
-    lo = add_layout("seekbar")
-    local seekbar_h = 18
-    lo.geometry = { x = refX, y = refY - first_row_y - second_row_y, an = 5, w = osc_geo.w - 30, h = seekbar_h }
-    lo.layer = 49
-    lo.style = osc_styles.seekbar_fg
-    lo.slider.handle_color = user_opts.seek_handle_color
-    lo.slider.handle_border = user_opts.seek_handle_border_color
-    lo.slider.gap = (seekbar_h - seekbar_bg_h) / 2.0
-    lo.slider.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.slider.tooltip_an = 2
-
-    if user_opts.persistent_progress or state.persistent_progress_toggle then
-        lo = add_layout("persistent_seekbar")
-        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
-        lo.style = osc_styles.seekbar_fg
-        lo.slider.gap = 0
-        lo.slider.tooltip_an = 0
-    end
+    setup_seekbar(first_row_y + second_row_y)
 
     -- left side buttons
     local start_x = 37
-    local function left_side_button(name, min_w, w, step)
-        local vis = osc_param.playresx >= min_w
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = start_x, y = refY - first_row_y, an = 5, w = w or 24, h = 20 }
-            lo.style = osc_styles.control_mini
-            start_x = start_x + (step or 35)
-        end
-    end
-
-    elements["play_pause"].visible = osc_param.playresx >= 200
-    lo = add_layout("play_pause")
-    lo.geometry = { x = start_x, y = refY - first_row_y, an = 5, w = 24, h = 20 }
-    lo.style = osc_styles.control_mini
-    start_x = start_x + 35
-
-    local pl_count = state.playlist_count
-    local pl_pos = state.playlist_pos_1
+    local row_y = refY - first_row_y
+    start_x = place_left_button("play_pause", start_x, row_y, 200, osc_styles.control_mini, 24, 20, 35)
 
     if user_opts.track_nextprev_buttons then
-        local prev_vis = pl_pos > 1 and osc_param.playresx >= 350
-        elements["playlist_prev"].visible = prev_vis
-        if prev_vis then
-            lo = add_layout("playlist_prev")
-            lo.geometry = { x = start_x, y = refY - first_row_y, an = 5, w = 24, h = 20 }
-            lo.style = osc_styles.control_mini
-            start_x = start_x + 35
-        end
-
-        local next_vis = pl_pos < pl_count and osc_param.playresx >= 350
-        elements["playlist_next"].visible = next_vis
-        if next_vis then
-            lo = add_layout("playlist_next")
-            lo.geometry = { x = start_x, y = refY - first_row_y, an = 5, w = 24, h = 20 }
-            lo.style = osc_styles.control_mini
-            start_x = start_x + 35
-        end
+        start_x = place_left_button("playlist_prev", start_x, row_y, 350, osc_styles.control_mini, 24, 20, 35, state.playlist_pos_1 > 1)
+        start_x = place_left_button("playlist_next", start_x, row_y, 350, osc_styles.control_mini, 24, 20, 35, state.playlist_pos_1 < state.playlist_count)
     end
 
     if user_opts.jump_buttons then
-        left_side_button("jump_backward", 450, 30)
-        left_side_button("jump_forward", 450, 30)
+        start_x = place_left_button("jump_backward", start_x, row_y, 450, osc_styles.control_mini, 30, 20, 35)
+        start_x = place_left_button("jump_forward", start_x, row_y, 450, osc_styles.control_mini, 30, 20, 35)
     end
 
     if state.audio_track_count > 0 and user_opts.volume_control then
-        left_side_button("vol_ctrl", 500, nil, 20)
-
-        local vol_vis = osc_param.playresx >= 650
-        ne = new_element("volumebarbg", "box")
-        ne.visible = vol_vis
-        elements["volumebar"].visible = vol_vis
-        if vol_vis then
-            lo = add_layout("volumebarbg")
-            lo.geometry = { x = start_x, y = refY - first_row_y, an = 4, w = 55, h = 4 }
-            lo.layer = 15
-            lo.alpha[1] = 128
-            lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_bg or osc_styles.volumebar_bg
-            lo.box.radius = user_opts.slider_rounded_corners and 2 or 0
-
-            lo = add_layout("volumebar")
-            lo.geometry = { x = start_x, y = refY - first_row_y, an = 4, w = 55, h = 10 }
-            lo.style = user_opts.volumebar_match_seek_color and osc_styles.seekbar_fg or osc_styles.volumebar_fg
-            lo.slider.handle_color = user_opts.volumebar_match_seek_color and user_opts.seekbarfg_color
-                or user_opts.side_buttons_color
-            lo.slider.gap = 3
-            lo.slider.radius = user_opts.slider_rounded_corners and 2 or 0
-            lo.slider.tooltip_an = 2
-            start_x = start_x + 75
-            -- vol_ctrl center = bar_start - 20; bar_start = start_x - 75; left edge = center - 10
-            local vc_left = start_x - 107
-            local osc_mid = refY - first_row_y
-            elements["vol_ctrl"].hover_box = { x1 = vc_left, y1 = osc_mid - 10, x2 = vc_left + 87, y2 = osc_mid + 10 }
-        else
-            elements["vol_ctrl"].hover_box = nil
-        end
+        start_x = place_left_button("vol_ctrl", start_x, row_y, 500, osc_styles.control_mini, 24, 20, 20)
+        start_x = setup_volumebar(start_x, row_y, 10, osc_param.playresx >= 650)
     end
+
 
     -- time codes (left side)
     local time_codes_width = get_time_codes_width()
@@ -3285,173 +3032,42 @@ layouts["mini"] = function()
     lo.alpha[3] = 0
     lo.style = osc_styles.time
 
-
     -- right side buttons
     local end_x = osc_geo.w - 37
-    local function right_side_button(name, min_w, vis_extra, style, w, step)
-        local vis = (osc_param.playresx >= min_w) and (vis_extra == nil or vis_extra)
-        elements[name].visible = vis
-        if vis then
-            lo = add_layout(name)
-            lo.geometry = { x = end_x, y = refY - first_row_y, an = 5, w = (w or 24), h = 20 }
-            lo.style = style or osc_styles.control_mini
-            end_x = end_x - (step or 35)
-        end
+    local function r_btn(name, min_w, vis_extra, style, w, step)
+        end_x = place_right_button(name, end_x, row_y, min_w, style or osc_styles.control_mini, w, 20, step or 35, vis_extra)
     end
 
-    right_side_button("fullscreen", 250, user_opts.fullscreen_button)
-    right_side_button(
-        "ontop",
-        300,
-        user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop)
-    )
-    right_side_button("sub_track", 400, user_opts.subtitles_button and state.sub_track_count > 0)
-    right_side_button("audio_track", 500, user_opts.audio_tracks_button and state.audio_track_count > 0)
-    right_side_button("playlist", 600, user_opts.playlist_button)
-    right_side_button("download", 700, state.is_url and user_opts.download_button)
+    r_btn("fullscreen", 250, user_opts.fullscreen_button)
+    r_btn("ontop", 300, user_opts.ontop_button and not (window_controls_enabled() and user_opts.ontop_in_topbar and state.ontop))
+    r_btn("sub_track", 400, user_opts.subtitles_button and state.sub_track_count > 0)
+    r_btn("audio_track", 500, user_opts.audio_tracks_button and state.audio_track_count > 0)
+    r_btn("playlist", 600, user_opts.playlist_button)
+    r_btn("download", 700, state.is_url and user_opts.download_button)
 
     if user_opts.speed_button then
-        end_x = end_x - 8 -- extra horizontal padding before speed button
+        end_x = end_x - 8
     end
-    right_side_button("speed", 700, user_opts.speed_button, osc_styles.speed, 42, 43)
+    r_btn("speed", 700, user_opts.speed_button, osc_styles.speed, 42, 43)
 end
 
+-- Seekbar layout
 layouts["seekbar"] = function()
-    local osc_height = 30
     local first_row_y = 25
     local second_row_y = 15
-    local osc_offset = first_row_y + second_row_y
+    local osc_h = 30 + first_row_y + second_row_y
 
-    local osc_geo = {
-        w = osc_param.playresx,
-        h = osc_height + osc_offset,
-    }
-
-    -- update bottom margin
-    osc_param.video_margins.b = osc_geo.h / osc_param.playresy
-
-    -- origin of the controllers, left/bottom corner
-    local posX = 0
-    local posY = osc_param.playresy
-
-    osc_param.areas = {} -- delete areas
-
-    -- area for active mouse input
-    add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
-
-    -- area for show/hide
-    local osc_top = posY - osc_geo.h
-    add_area(
-        "showhide",
-        0,
-        get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
-        osc_param.playresx,
-        osc_param.playresy
-    )
-
-    local lo, ne
-
-    -- osc background
-    setup_bg_elements(
-        posX,
-        posY,
-        osc_geo.w,
-        osc_geo.h,
-        user_opts.fade_transparency_strength,
-        user_opts.window_fade_transparency_strength
-    )
-
-    local refX = osc_geo.w / 2
-    local refY = posY
-
-    -- seekbar
-    ne = new_element("seekbarbg", "box")
-    ne.visible = user_opts.nibbles_style ~= "gap"
-    lo = add_layout("seekbarbg")
-    local seekbar_bg_h = seekbar_height_style.height
-    lo.geometry = { x = refX, y = refY - first_row_y, an = 5, w = osc_geo.w - 30, h = seekbar_bg_h }
-    lo.layer = 15
-    lo.style = osc_styles.seekbar_bg
-    lo.box.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.alpha[1] = 128
-
-    lo = add_layout("seekbar")
-    local seekbar_h = 18
-    lo.geometry = { x = refX, y = refY - first_row_y, an = 5, w = osc_geo.w - 30, h = seekbar_h }
-    lo.layer = 49
-    lo.style = osc_styles.seekbar_fg
-    lo.slider.handle_color = user_opts.seek_handle_color
-    lo.slider.handle_border = user_opts.seek_handle_border_color
-    lo.slider.gap = (seekbar_h - seekbar_bg_h) / 2.0
-    lo.slider.radius = user_opts.slider_rounded_corners and seekbar_height_style.radius or 0
-    lo.slider.tooltip_an = 2
-
-    if user_opts.persistent_progress or state.persistent_progress_toggle then
-        lo = add_layout("persistent_seekbar")
-        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
-        lo.style = osc_styles.seekbar_fg
-        lo.slider.gap = 0
-        lo.slider.tooltip_an = 0
-    end
-
-    -- Standalone persistent_progressbar layout
-    layouts["persistent_progressbar"] = function()
-        local osc_geo = {
-            w = osc_param.playresx,
-            h = user_opts.persistent_progress_height,
-        }
-
-        osc_param.video_margins.b = osc_geo.h / osc_param.playresy
-
-        local posX = 0
-        local posY = osc_param.playresy
-
-        osc_param.areas = {}
-
-        add_area("input", get_hitbox_coords(posX, posY, 1, osc_geo.w, osc_geo.h))
-
-        local osc_top = posY - osc_geo.h
-        add_area(
-            "showhide",
-            0,
-            get_align(-1 + (2 * user_opts.deadzonesize), osc_top, 0, 0),
-            osc_param.playresx,
-            osc_param.playresy
-        )
-
-        -- Keep top window controls working if enabled
-        if window_controls_enabled() and (user_opts.show_window_title or user_opts.window_controls) then
-            new_element("window_bar_alpha_bg", "box")
-            local bg_lo = add_layout("window_bar_alpha_bg")
-            bg_lo.geometry = { x = 0, y = 0, an = 1, w = osc_geo.w, h = 0 }
-            bg_lo.style = osc_styles.window_fade_bg
-            bg_lo.layer = 10
-            bg_lo.group = "top"
-            bg_lo.alpha[3] = user_opts.window_fade_transparency_strength
-        end
-
-        local refX = osc_geo.w / 2
-        local refY = posY
-
-        elements["persistent_seekbar"].visible = true
-        local lo = add_layout("persistent_seekbar")
-        lo.geometry = { x = refX, y = refY, an = 2, w = osc_geo.w, h = user_opts.persistent_progress_height }
-        lo.layer = 49
-        lo.style = osc_styles.seekbar_fg
-        lo.slider.gap = 0
-        lo.slider.tooltip_an = 0
-    end
-
+    setup_osc_base(osc_h)
+    setup_seekbar(first_row_y)
 
     -- time codes
-    local time_codes_width = get_time_codes_width()
     elements["time_codes"].visible = (state.duration or 0) > 0
-    lo = add_layout("time_codes")
+    local lo = add_layout("time_codes")
     lo.geometry = {
-        x = osc_geo.w - 25,
-        y = refY - first_row_y - second_row_y,
+        x = osc_param.playresx - 25,
+        y = osc_param.playresy - first_row_y - second_row_y,
         an = 3,
-        w = time_codes_width,
+        w = get_time_codes_width(),
         h = scaled_time_font_size(),
     }
     lo.layer = 48
@@ -3459,8 +3075,7 @@ layouts["seekbar"] = function()
     lo.style = osc_styles.time
 end
 
-
-
+-- Modern-Image layout
 layouts["modern-image"] = function()
     local osc_geo = {
         w = osc_param.playresx,
@@ -4013,6 +3628,18 @@ local function osc_init()
         )
     end
 
+    local function bind_zoom_common(el)
+        el.eventresponder["mbtn_right_up"] = function()
+            mp.commandv("osd-msg", "set", "video-zoom", 0)
+        end
+        el.eventresponder["wheel_up_press"] = function()
+            zoom_step(0.05)
+        end
+        el.eventresponder["wheel_down_press"] = function()
+            zoom_step(-0.05)
+        end
+    end
+
     -- zoom out icon
     ne = new_element("zoom_out_icon", "button")
     ne.content = icons.zoom_out
@@ -4020,15 +3647,7 @@ local function osc_init()
     ne.eventresponder["mbtn_left_up"] = function()
         zoom_step(-0.05)
     end
-    ne.eventresponder["mbtn_right_up"] = function()
-        mp.commandv("osd-msg", "set", "video-zoom", 0)
-    end
-    ne.eventresponder["wheel_up_press"] = function()
-        zoom_step(0.05)
-    end
-    ne.eventresponder["wheel_down_press"] = function()
-        zoom_step(-0.05)
-    end
+    bind_zoom_common(ne)
 
     -- zoom slider
     ne = new_element("zoom_control", "slider")
@@ -4058,15 +3677,7 @@ local function osc_init()
     ne.eventresponder["reset"] = function(element)
         element.state.lastseek = nil
     end
-    ne.eventresponder["mbtn_right_up"] = function()
-        mp.commandv("osd-msg", "set", "video-zoom", 0)
-    end
-    ne.eventresponder["wheel_up_press"] = function()
-        zoom_step(0.05)
-    end
-    ne.eventresponder["wheel_down_press"] = function()
-        zoom_step(-0.05)
-    end
+    bind_zoom_common(ne)
 
     -- zoom in icon
     ne = new_element("zoom_in_icon", "button")
@@ -4075,15 +3686,7 @@ local function osc_init()
     ne.eventresponder["mbtn_left_up"] = function()
         zoom_step(0.05)
     end
-    ne.eventresponder["mbtn_right_up"] = function()
-        mp.commandv("osd-msg", "set", "video-zoom", 0)
-    end
-    ne.eventresponder["wheel_up_press"] = function()
-        zoom_step(0.05)
-    end
-    ne.eventresponder["wheel_down_press"] = function()
-        zoom_step(-0.05)
-    end
+    bind_zoom_common(ne)
 
     --fullscreen
     ne = new_element("fullscreen", "button")
@@ -4564,28 +4167,28 @@ local function has_mid_action(e)
     return e.eventresponder["shift+mbtn_left_down"] ~= nil
 end
 
+local function set_all_input_areas(x1, y1, x2, y2)
+    for _, name in ipairs({ "input", "input_wheel", "input_mid" }) do
+        set_virt_mouse_area(x1, y1, x2, y2, name)
+    end
+end
+
 local function refresh_input_area()
     if not state.osc_visible then
-        set_virt_mouse_area(0, 0, 0, 0, "input")
-        set_virt_mouse_area(0, 0, 0, 0, "input_wheel")
-        set_virt_mouse_area(0, 0, 0, 0, "input_mid")
+        set_all_input_areas(0, 0, 0, 0)
         return
     end
 
     -- during an active drag, keep the input area locked to the held element
     if state.active_element and elements[state.active_element] then
         local e = elements[state.active_element]
-        set_virt_mouse_area(e.hitbox.x1, e.hitbox.y1, e.hitbox.x2, e.hitbox.y2, "input")
-        set_virt_mouse_area(e.hitbox.x1, e.hitbox.y1, e.hitbox.x2, e.hitbox.y2, "input_wheel")
-        set_virt_mouse_area(e.hitbox.x1, e.hitbox.y1, e.hitbox.x2, e.hitbox.y2, "input_mid")
+        set_all_input_areas(e.hitbox.x1, e.hitbox.y1, e.hitbox.x2, e.hitbox.y2)
         return
     end
 
     -- bail early if the cursor isn't inside the bottom bar zone at all
     if not mouse_in_area("input") then
-        set_virt_mouse_area(0, 0, 0, 0, "input")
-        set_virt_mouse_area(0, 0, 0, 0, "input_wheel")
-        set_virt_mouse_area(0, 0, 0, 0, "input_mid")
+        set_all_input_areas(0, 0, 0, 0)
         return
     end
 
@@ -4811,8 +4414,12 @@ local function render()
     run_fade("wc_anitype", "wc_anistart", "wc_animation", wc_visible)
 
     --mouse show/hide area
-    for _, cords in pairs(osc_param.areas["showhide"]) do
-        set_virt_mouse_area(cords.x1, cords.y1, cords.x2, cords.y2, "showhide")
+    if osc_param.areas["showhide"] then
+        for _, cords in pairs(osc_param.areas["showhide"]) do
+            set_virt_mouse_area(cords.x1, cords.y1, cords.x2, cords.y2, "showhide")
+        end
+    else
+        set_virt_mouse_area(0, 0, 0, 0, "showhide")
     end
     if osc_param.areas["showhide_wc"] then
         for _, cords in pairs(osc_param.areas["showhide_wc"]) do
@@ -4912,7 +4519,7 @@ local function render()
         render_elements(ass, state.osc_visible, state.wc_visible)
     end
 
-    if user_opts.persistent_progress or state.persistent_progress_toggle or user_opts.layout == "persistent_progress" then
+    if user_opts.persistent_progress or state.persistent_progress_toggle then
         render_persistent_progress(ass)
     end
 
@@ -5372,7 +4979,7 @@ end)
 
 -- Cycle Layouts
 
-local layout_cycle = { "default", "compact", "mini", "seekbar", "persistent_progressbar" }
+local layout_cycle = { "default", "compact", "mini", "seekbar" }
 
 mp.register_script_message("cycle-layout", function(target_layout)
     if target_layout and layouts[target_layout] then
